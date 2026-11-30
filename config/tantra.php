@@ -167,7 +167,10 @@ return [
     'autoreply' => [
         'enabled' => (bool) env('TANTRA_AUTOREPLY_ENABLED', false),
         'days' => 14,
-        'hours' => [9, 19],
+        // Local hours the replies go out in, "start-end" (0-24 is around the clock).
+        'hours' => array_map('intval', explode('-', (string) env('TANTRA_AUTOREPLY_HOURS', '9-19'), 2)) + [0, 24],
+        // A comment is answered only once it is this many minutes old.
+        'delay_minutes' => (int) env('TANTRA_AUTOREPLY_DELAY_MINUTES', 10),
         'per_run' => 40,
         'per_day' => 120,
         'gap' => [30, 90],
