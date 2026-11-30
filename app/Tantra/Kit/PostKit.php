@@ -87,6 +87,15 @@ final class PostKit
                 'posted_at' => $authorAction?->posted_at?->toIso8601ZuluString(),
             ],
             'entries' => $entries,
+            // tantra: who in the pod saved the post (Adi 2026-11-30), one row per member.
+            'saves' => $run === null ? [] : BoostAction::query()->where('run_id', $run->id)->where('kind', 'save')->orderBy('offset_seconds')->get()
+                ->map(fn (BoostAction $a): array => [
+                    'member' => $a->user_id ? User::query()->whereKey($a->user_id)->value('clerk_user_id') : null,
+                    'name' => $a->user_id ? User::query()->whereKey($a->user_id)->value('name') : null,
+                    'status' => $a->status,
+                    'skip_reason' => $a->status === 'posted' ? null : $a->error,
+                    'saved_at' => $a->posted_at?->toIso8601ZuluString(),
+                ])->values()->all(),
             'run' => $run === null ? null : ['status' => $run->status, 'skipped_reason' => $run->skipped_reason, 'post_id' => (string) $run->post_id],
         ];
     }

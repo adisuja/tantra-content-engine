@@ -195,3 +195,52 @@ it('shows on the review screen exactly what the boost will do, before and after 
         ->and($after[1]['state'])->toBe('skipped')
         ->and($after[2]['state'])->toBe('queued');
 });
+
+it('has every pod member who can boost save the post once, after their first comment or reply', function () {
+    $run = BoostRun::query()->create(['post_id' => $this->post->id, 'review_item_id' => $this->item->id, 'status' => 'running']);
+    $actions = collect((new BoostPlanner(fn (int $min, int $max): int => $min))->plan($run, CarbonImmutable::parse('2026-11-16 13:30:00', 'UTC')));
+
+    $saves = $actions->where('kind', 'save');
+    $adiComment = $actions->first(fn (BoostAction $a) => $a->kind === 'comment' && $a->profile_key === 'adi');
+
+    // Aquila never gave consent, so her comment is skipped and she saves nothing; Adi and Nelbin save once each.
+    expect($saves->pluck('unipile_account_id')->sort()->values()->all())->toBe(['acc_adi', 'acc_nelbin'])
+        ->and($saves->every(fn (BoostAction $a) => $a->status === 'queued'))->toBeTrue()
+        ->and($saves->firstWhere('unipile_account_id', 'acc_adi')->offset_seconds)->toBe($adiComment->offset_seconds + 20);
+});
+
+it('plans no saves when saving is switched off', function () {
+    config(['tantra.boost.save' => false]);
+    $run = BoostRun::query()->create(['post_id' => $this->post->id, 'review_item_id' => $this->item->id, 'status' => 'running']);
+    $actions = collect((new BoostPlanner(fn (int $min, int $max): int => $min))->plan($run, CarbonImmutable::now()));
+
+    expect($actions->where('kind', 'save'))->toBeEmpty();
+});
+
+it('saves the post through the LinkedIn raw route and checks the save stuck', function () {
+    $postRef = base64_encode('["activity:7000000000000000009"]');
+    Http::fake([
+        'unipile.test/v2/acc_adi/linkedin/' => Http::sequence()
+            ->push('', 200)
+            ->push(['object' => 'LinkedInRawResponse', 'data' => ['saved' => true]], 200),
+        'unipile.test/v2/*/posts/*' => Http::response(['id' => $postRef]),
+    ]);
+
+    $run = BoostRun::query()->create(['post_id' => $this->post->id, 'review_item_id' => $this->item->id, 'status' => 'running']);
+    (new BoostPlanner(fn (int $min, int $max): int => $min))->plan($run, CarbonImmutable::now());
+    $save = BoostAction::query()->where('kind', 'save')->where('unipile_account_id', 'acc_adi')->sole();
+
+    (new RunBoostAction($save->id))->handle(app(App\Tantra\Unipile\UnipileClient::class));
+
+    expect($save->refresh()->status)->toBe('posted')
+        ->and($save->unipile_ref)->toBe('saved:urn:li:activity:7000000000000000009');
+    Http::assertSent(fn ($r): bool => str_ends_with($r->url(), '/acc_adi/linkedin/') && $r['method'] === 'POST'
+        && str_contains((string) $r['url'], 'voyagerFeedDashSaveStates/') && str_contains((string) $r['url'], rawurlencode('urn:li:fsd_saveState:(SAVE,urn:li:activity:7000000000000000009)'))
+        && $r['body'] === ['patch' => ['$set' => ['saved' => true]]]);
+});
+
+it('reads the activity behind a Unipile post id or a share URL', function () {
+    expect(App\Tantra\Unipile\UnipileClient::activityUrn(base64_encode('["activity:7533194797499514881"]')))->toBe('urn:li:activity:7533194797499514881')
+        ->and(App\Tantra\Unipile\UnipileClient::activityUrn('soc_1', 'https://www.linkedin.com/posts/x_we-reached-activity-7533194797499514881-I6l_'))->toBe('urn:li:activity:7533194797499514881')
+        ->and(App\Tantra\Unipile\UnipileClient::activityUrn('soc_1', 'urn:li:share:1'))->toBeNull();
+});

@@ -94,6 +94,21 @@ final class BoostPlanner
             $byIndex[$index] = $actions[] = $this->action($run, $start, $parent, $index, $person, $entry['by'], 'reply', $entry['text'], $offset, null, $blocker);
         }
 
+        // tantra: every pod member saves the post too (Adi 2026-11-30): once per person, from their own Unipile account, a little
+        // after their first comment or reply. The Tantra page cannot save posts, so page entries are left out.
+        if ($config['save'] ?? false) {
+            $saved = [];
+            foreach ($actions as $done) {
+                if ($done->kind === 'reaction' || $done->status !== 'queued' || $done->via !== 'unipile' || $done->user_id === null || isset($saved[$done->user_id])) {
+                    continue;
+                }
+                $saved[$done->user_id] = true;
+                $person = ['user' => User::query()->find($done->user_id), 'profile' => MemberProfile::query()->find($done->user_id), 'via' => 'unipile'];
+                $offset = (int) $done->offset_seconds + ($this->random)((int) ($config['save_after_min'] ?? 20), (int) ($config['save_after_max'] ?? 90));
+                $actions[] = $this->action($run, $start, null, null, $person, (string) $done->profile_key, 'save', null, $offset, null);
+            }
+        }
+
         // tantra: One Content app PRD 3.8, the publisher's own reply to their first comment, from their own Unipile account.
         $authorReply = trim((string) data_get($item->payload, 'author_reply', ''));
         if ($authorReply !== '' && $run->post !== null) {

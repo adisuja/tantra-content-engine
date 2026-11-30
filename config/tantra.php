@@ -161,6 +161,10 @@ return [
         'reply_min' => 120,
         'reply_max' => 480,
         'daily_cap' => 15,
+        // tantra: every pod member also saves the post (Adi 2026-11-30), a little after their own comment or reply.
+        'save' => (bool) env('TANTRA_BOOST_SAVE', true),
+        'save_after_min' => 20,
+        'save_after_max' => 90,
     ],
 
     // Every comment on a giveaway post gets a templated answer (PRD 10.5 step 6).

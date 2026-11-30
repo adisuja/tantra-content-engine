@@ -54,6 +54,50 @@ class UnipileClient
         return $response->successful() ? (array) $response->json() : null;
     }
 
+    /**
+     * tantra: save (bookmark) a post as the account, the way LinkedIn's own Save button does. Unipile has no Save route, so this
+     * goes through its raw LinkedIn route (POST /{account}/linkedin/) to voyagerFeedDashSaveStates with a `saved` patch.
+     * LinkedIn answers 200 (or 204) with an empty body; the save state reads back as {"saved": true} (Adi 2026-11-30).
+     */
+    public function savePost(string $accountId, string $activityUrn, bool $saved = true): Response
+    {
+        return $this->post("/{$accountId}/linkedin/", [
+            'method' => 'POST',
+            'url' => 'https://www.linkedin.com/voyager/api/voyagerFeedDashSaveStates/'.rawurlencode("urn:li:fsd_saveState:(SAVE,{$activityUrn})"),
+            'bypass_url_encoding' => true,
+            'headers' => ['x-restli-protocol-version' => '2.0.0'],
+            'body' => ['patch' => ['$set' => ['saved' => $saved]]],
+        ]);
+    }
+
+    /** Whether the account has the post saved (the same save state, read back), or null when LinkedIn does not say. */
+    public function isSaved(string $accountId, string $activityUrn): ?bool
+    {
+        $response = $this->send('post', "/{$accountId}/linkedin/", [
+            'method' => 'GET',
+            'url' => 'https://www.linkedin.com/voyager/api/voyagerFeedDashSaveStates/'.rawurlencode("urn:li:fsd_saveState:(SAVE,{$activityUrn})"),
+            'bypass_url_encoding' => true,
+            'headers' => ['x-restli-protocol-version' => '2.0.0'],
+        ], true);
+        $saved = $response->successful() ? $response->json('data.saved') : null;
+
+        return is_bool($saved) ? $saved : null;
+    }
+
+    /**
+     * The activity URN behind a post: Unipile's post id is base64 of ["activity:N"], and a share URL carries "activity-N".
+     */
+    public static function activityUrn(?string $unipilePostId, ?string $fallback = null): ?string
+    {
+        foreach ([(string) base64_decode((string) $unipilePostId, true), (string) $unipilePostId, (string) $fallback] as $candidate) {
+            if (preg_match('/activity[:-](\d{10,})/', $candidate, $m)) {
+                return "urn:li:activity:{$m[1]}";
+            }
+        }
+
+        return null;
+    }
+
     public function react(string $accountId, string $postId, string $reaction = 'linkedin_like'): Response
     {
         return $this->post("/{$accountId}/posts/{$postId}/reactions", ['reaction' => $reaction]);
