@@ -306,6 +306,9 @@ enum ContentType: string
         return match ($this) {
             self::XPost, self::BlueskyPost, self::MastodonPost,
             self::DiscordMessage, self::TelegramPost => true,
+            // tantra: LinkedIn's Images API takes animated GIFs (up to 250 frames) and the
+            // LinkedIn publishers already upload a GIF untouched so the animation survives.
+            self::LinkedInPost, self::LinkedInPagePost, self::ZernioLinkedInPagePost, self::UnipileLinkedInPost => true,
             default => false,
         };
     }

@@ -304,7 +304,7 @@ it('rejects publishing when the uploaded video runs past the content type durati
         ->assertJsonFragment(['Video is 1min 30s long, but this post type allows up to 1min.']);
 });
 
-it('rejects publishing a LinkedIn post with a GIF', function () {
+it('accepts publishing a LinkedIn post with an animated GIF', function () {
     $linkedin = SocialAccount::factory()->create(['workspace_id' => $this->workspace->id, 'platform' => Platform::LinkedIn]);
     $post = Post::factory()->forAccount($linkedin, ContentType::LinkedInPost)->create([
         'user_id' => $this->user->id,
@@ -319,9 +319,7 @@ it('rejects publishing a LinkedIn post with a GIF', function () {
             'status' => PostStatus::Publishing->value,
             'content_type' => ContentType::LinkedInPost->value,
         ])
-        ->assertUnprocessable()
-        ->assertJsonValidationErrors(['content_type'])
-        ->assertJsonFragment(['This platform does not accept GIF. Remove the GIF or choose a different network.']);
+        ->assertJsonMissingValidationErrors(['content_type']);
 });
 
 it('rejects publishing an Instagram Reel whose stored video exceeds 300 MB', function () {
