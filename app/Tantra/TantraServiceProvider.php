@@ -265,7 +265,7 @@ class TantraServiceProvider extends ServiceProvider
         // Manual tasks (X, personal polls): time them, mark due, expire (PRD 12).
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
             $schedule->command('tantra:manual-tasks')->everyFiveMinutes()->withoutOverlapping();
-            $schedule->command('tantra:giveaway-replies')->hourly()->withoutOverlapping();
+            $schedule->command('tantra:giveaway-replies')->everyTwoMinutes()->withoutOverlapping();
             // 09:11 in Kolkata: reconnect reminders for LinkedIn channels.
             $schedule->command('tantra:reconnect-reminders')->dailyAt('03:41');
             // Hourly: each member gets it at the digest hour in their own timezone.

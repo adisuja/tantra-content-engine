@@ -108,6 +108,7 @@ final class GiveawayReplies
                 'name' => (string) (data_get($c, 'author.name') ?? data_get($c, 'author_details.name') ?? ''),
                 'url' => data_get($c, 'author.profile_url') ?? data_get($c, 'author.public_profile_url'),
                 'text' => (string) ($c['text'] ?? ''),
+                'at' => data_get($c, 'date') ?? data_get($c, 'created_at'),
                 'skip' => $own || $answered || ($authorId !== '' && in_array($authorId, $teamIds, true)),
             ];
         }
@@ -137,6 +138,7 @@ final class GiveawayReplies
                 'name' => (string) data_get($c, 'from.name', ''),
                 'url' => data_get($c, 'from.username') ? 'https://www.linkedin.com/in/'.data_get($c, 'from.username') : null,
                 'text' => (string) ($c['message'] ?? ''),
+                'at' => $c['created_time'] ?? $c['createdAt'] ?? $c['created_at'] ?? null,
                 'skip' => (bool) data_get($c, 'from.isOwner') || $answered,
             ];
         }
@@ -172,6 +174,11 @@ final class GiveawayReplies
 
             $id = $comment['id'];
             $name = $comment['name'];
+            // tantra: answer a comment only once it is `delay_minutes` old (Adi 2026-11-30: 10 minutes), so the reply
+            // reads as a person's, not a bot's; a comment with no readable time is treated as old enough.
+            if (! self::oldEnough($comment['at'] ?? null, (int) ($config['delay_minutes'] ?? 0))) {
+                continue;
+            }
             if ($id === '' || $comment['skip']
                 || in_array($id, $teamComments, true) || in_array(Str::afterLast(rtrim($id, ')'), ','), $teamComments, true)
                 || ($name !== '' && in_array(Str::lower($name), $teamNames, true))
@@ -248,8 +255,25 @@ final class GiveawayReplies
     }
 
     /** @param array{0: int, 1: int} $hours */
+    private static function oldEnough(mixed $at, int $minutes): bool
+    {
+        if ($minutes <= 0 || blank($at)) {
+            return true;
+        }
+        try {
+            $when = is_numeric($at) ? \Carbon\CarbonImmutable::createFromTimestamp((int) ($at > 1e12 ? $at / 1000 : $at)) : \Carbon\CarbonImmutable::parse((string) $at);
+        } catch (\Throwable) {
+            return true;
+        }
+
+        return $when->addMinutes($minutes)->lte(now());
+    }
+
     private static function inWorkingHours(string $timezone, array $hours): bool
     {
+        if ((int) ($hours[0] ?? 0) <= 0 && (int) ($hours[1] ?? 24) >= 24) {
+            return true; // around the clock
+        }
         $local = now()->setTimezone($timezone);
 
         return ! $local->isSunday() && $local->hour >= $hours[0] && $local->hour < $hours[1];
