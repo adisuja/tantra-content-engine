@@ -57,8 +57,8 @@ class RunBoostAction implements ShouldQueue
         }
 
         $postedToday = BoostAction::query()->where('unipile_account_id', $action->unipile_account_id)
-            ->where('status', 'posted')->where('kind', '!=', 'reaction')->where('posted_at', '>=', now()->startOfDay())->count();
-        if ($action->kind !== 'reaction' && $postedToday >= $profile->daily_boost_cap) {
+            ->where('status', 'posted')->whereNotIn('kind', ['reaction', 'save'])->where('posted_at', '>=', now()->startOfDay())->count();
+        if (! in_array($action->kind, ['reaction', 'save'], true) && $postedToday >= $profile->daily_boost_cap) {
             $this->settle($action, 'skipped', 'daily cap reached');
 
             return;
@@ -104,6 +104,7 @@ class RunBoostAction implements ShouldQueue
 
         try {
             $ref = match ($action->kind) {
+                'save' => $this->save($unipile, $action, $postRef),
                 'reaction' => (string) ($unipile->react($action->unipile_account_id, $postRef, $action->reaction_type ?: 'linkedin_like')->json('id') ?? 'reaction'),
                 'comment' => $unipile->comment($action->unipile_account_id, $postRef, (string) $action->text),
                 'reply', 'author_reply' => $unipile->reply($action->unipile_account_id, $postRef, (string) $parentRef, (string) $action->text),
@@ -165,6 +166,21 @@ class RunBoostAction implements ShouldQueue
 
         $this->retryOnce($action, new RuntimeException('Zernio answered '.$response->status().': '.mb_substr((string) $response->body(), 0, 200)));
         $this->finishRun($run);
+    }
+
+    /** Save the post as the member (LinkedIn's Save button), then read the save state back to be sure it stuck. */
+    private function save(UnipileClient $unipile, BoostAction $action, string $postRef): string
+    {
+        $urn = UnipileClient::activityUrn($postRef, (string) $action->run->post?->platform_url);
+        if ($urn === null) {
+            throw new RuntimeException('the post has no LinkedIn activity id to save');
+        }
+        $unipile->savePost((string) $action->unipile_account_id, $urn);
+        if ($unipile->isSaved((string) $action->unipile_account_id, $urn) === false) {
+            throw new RuntimeException('LinkedIn did not keep the save');
+        }
+
+        return 'saved:'.$urn;
     }
 
     private function lookup(UnipileClient $unipile, BoostAction $action): ?string
