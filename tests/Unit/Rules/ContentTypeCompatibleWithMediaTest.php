@@ -162,7 +162,7 @@ test('x still accepts a mov video', function () {
 test('a gif is rejected on content types that do not accept gifs', function () {
     $media = [['type' => MediaType::Image->value, 'mime_type' => 'image/gif']];
 
-    foreach ([ContentType::InstagramFeed, ContentType::LinkedInPost, ContentType::PinterestPin, ContentType::FacebookPost, ContentType::GoogleBusinessPost] as $type) {
+    foreach ([ContentType::InstagramFeed, ContentType::PinterestPin, ContentType::FacebookPost, ContentType::GoogleBusinessPost] as $type) {
         $errors = runMediaRule($type->value, $media);
 
         expect($errors)->toHaveCount(1, $type->value);
@@ -173,7 +173,7 @@ test('a gif is rejected on content types that do not accept gifs', function () {
 test('a gif passes on content types that accept gifs', function () {
     $media = [['type' => MediaType::Image->value, 'mime_type' => 'image/gif']];
 
-    foreach ([ContentType::XPost, ContentType::BlueskyPost, ContentType::MastodonPost, ContentType::DiscordMessage, ContentType::TelegramPost] as $type) {
+    foreach ([ContentType::XPost, ContentType::BlueskyPost, ContentType::MastodonPost, ContentType::DiscordMessage, ContentType::TelegramPost, ContentType::LinkedInPost, ContentType::LinkedInPagePost, ContentType::UnipileLinkedInPost, ContentType::ZernioLinkedInPagePost] as $type) {
         expect(runMediaRule($type->value, $media))->toBe([], $type->value);
     }
 });
@@ -189,10 +189,10 @@ test('an image over the content type cap is rejected by size', function () {
 });
 
 test('a kind violation is reported alone and is not overwritten by a size violation on the same item', function () {
-    // A 6 MB GIF on LinkedIn breaks two rules; the root cause ("does not accept GIF") must be the one message.
+    // A 6 MB GIF on Instagram breaks two rules; the root cause ("does not accept GIF") must be the one message.
     $media = [['type' => MediaType::Image->value, 'mime_type' => 'image/gif', 'size' => 6 * 1024 * 1024]];
 
-    $errors = runMediaRule(ContentType::LinkedInPost->value, $media);
+    $errors = runMediaRule(ContentType::InstagramFeed->value, $media);
 
     expect($errors)->toHaveCount(1);
     expect($errors[0])->toContain('GIF');

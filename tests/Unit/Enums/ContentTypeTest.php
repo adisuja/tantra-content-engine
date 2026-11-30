@@ -240,7 +240,7 @@ test('media rules preserve pre-centralization editor limits for mapped types', f
         ],
         'linkedin_post' => [
             'requires_media' => false,
-            'accepts_gif' => false,
+            'accepts_gif' => true,
             'max_files' => 20, // tantra: LinkedIn takes 20 images
             'max_document_bytes' => min(100 * $mb, $hardDocument),
             'max_video_bytes' => $hardVideo,
