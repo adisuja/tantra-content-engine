@@ -15,6 +15,10 @@ use Carbon\CarbonImmutable;
  * tantra: a LinkedIn profile's own posts (OAuth or Unipile channel) from
  * Unipile's users/me/posts, reposts of other people's posts left out. A post the
  * Engine published is stored under its platform_post_id, so it links to its post.
+ *
+ * Posts someone else wrote are left out too (6 Dec 2026): the list also carries posts the person is a co-author of or
+ * tagged in, which LinkedIn does not mark as reposts (Adithya's list held two of Bhaskar's posts, Bhaskar's two by a
+ * client), so each post's author must be the account's own handle.
  */
 class UnipileLinkedInPublicationCollector extends AbstractPublicationHistoryCollector
 {
@@ -23,6 +27,7 @@ class UnipileLinkedInPublicationCollector extends AbstractPublicationHistoryColl
     public function page(SocialAccount $account, ?string $cursor, CarbonImmutable $cutoff): PublicationPage
     {
         $accountId = $this->reader->accountFor($account);
+        $own = $this->reader->ownHandle($accountId);
         $list = $this->reader->page($accountId, $cursor);
         $publications = [];
         $crossedCutoff = false;
@@ -44,6 +49,11 @@ class UnipileLinkedInPublicationCollector extends AbstractPublicationHistoryColl
                 continue;
             }
 
+            $author = UnipileLinkedInReader::authorHandle($item);
+            if ($own !== null && $author !== null && $author !== $own) {
+                continue;
+            }
+
             $providerPostId = $this->reader->providerId($account, $accountId, $item);
 
             if ($providerPostId === null) {
@@ -61,7 +71,7 @@ class UnipileLinkedInPublicationCollector extends AbstractPublicationHistoryColl
                 permalink: is_string($item['share_url'] ?? null) ? $item['share_url'] : null,
                 excerpt: is_string($item['text'] ?? null) ? $item['text'] : null,
                 previewMetadata: $thumbnail ? ['thumbnail_url' => $thumbnail] : null,
-                providerMetadata: ['unipile_post_id' => $item['id'] ?? null, ...UnipileLinkedInReader::counters($item)],
+                providerMetadata: ['unipile_post_id' => $item['id'] ?? null, 'author' => $author, ...UnipileLinkedInReader::counters($item)],
             );
         }
 

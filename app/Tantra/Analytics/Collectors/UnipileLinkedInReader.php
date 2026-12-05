@@ -7,6 +7,7 @@ namespace App\Tantra\Analytics\Collectors;
 use App\Enums\SocialAccount\Platform;
 use App\Exceptions\Analytics\AnalyticsCollectionException;
 use App\Exceptions\PlatformUnavailableException;
+use App\Models\AnalyticsPublication;
 use App\Models\Post;
 use App\Models\SocialAccount;
 use App\Support\Analytics\RetryAfter;
@@ -253,6 +254,83 @@ class UnipileLinkedInReader
         }
 
         return null;
+    }
+
+    /**
+     * The LinkedIn handle (public identifier) of the person a Unipile account belongs to: the team profile's when it is
+     * known, else users/me (cached with the follower read). Null when neither says.
+     */
+    public function ownHandle(string $accountId): ?string
+    {
+        $known = MemberProfile::query()->where('unipile_account_id', $accountId)->whereNotNull('linkedin_public_identifier')->value('linkedin_public_identifier');
+        if (is_string($known) && $known !== '') {
+            return mb_strtolower($known);
+        }
+        $key = "tantra:insights:unipile-me:{$accountId}";
+        $me = Cache::get($key);
+        if (! is_array($me)) {
+            try {
+                $answer = $this->unipile->profile($accountId);
+            } catch (Throwable) {
+                return null;
+            }
+            if ($answer['data'] === null) {
+                return null;
+            }
+            $me = $answer['data'];
+            Cache::put($key, $me, now()->addHours(self::PROFILE_TTL_HOURS));
+        }
+        $handle = $me['public_identifier'] ?? null;
+
+        return is_string($handle) && $handle !== '' ? mb_strtolower($handle) : null;
+    }
+
+    /**
+     * Who wrote a listed post, by LinkedIn handle: Unipile's author, else the handle in the post's link
+     * (linkedin.com/posts/<handle>_...). Null when neither says.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    public static function authorHandle(array $item): ?string
+    {
+        $author = $item['author']['public_identifier'] ?? null;
+        if (is_string($author) && $author !== '') {
+            return mb_strtolower($author);
+        }
+
+        return self::handleInLink(is_string($item['share_url'] ?? null) ? $item['share_url'] : null);
+    }
+
+    /** A LinkedIn channel's own handle, from the team profile its Unipile account or name matches; null when unknown. */
+    public static function channelHandle(SocialAccount $channel): ?string
+    {
+        $profile = match ($channel->platform) {
+            Platform::UnipileLinkedIn => blank($channel->platform_user_id) ? null : MemberProfile::query()->where('unipile_account_id', $channel->platform_user_id)->first(),
+            Platform::LinkedIn => self::memberFor($channel),
+            default => null,
+        };
+        $handle = $profile?->linkedin_public_identifier;
+
+        return is_string($handle) && $handle !== '' ? mb_strtolower($handle) : null;
+    }
+
+    /** Who wrote a discovered publication: the author stored at discovery, else the handle in its link. */
+    public static function publicationAuthor(AnalyticsPublication $publication): ?string
+    {
+        $meta = is_array($publication->provider_metadata) ? $publication->provider_metadata : [];
+        $author = $meta['author'] ?? null;
+
+        return is_string($author) && $author !== '' ? mb_strtolower($author) : self::handleInLink($publication->permalink);
+    }
+
+    /** The author's handle in a LinkedIn post link (linkedin.com/posts/<handle>_<slug>-activity-...), or null. */
+    public static function handleInLink(?string $url): ?string
+    {
+        if ($url === null || ! preg_match('~linkedin\.com/posts/([^/_?]+)_~i', $url, $m)) {
+            return null;
+        }
+
+        return mb_strtolower(rawurldecode($m[1]));
     }
 
     /** @param array<string, mixed> $item */

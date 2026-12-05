@@ -154,6 +154,21 @@ it('lists a profile\'s posts, leaves reposts out and keeps the id the Engine sto
         ->and($page->providerExhausted)->toBeFalse();
 });
 
+it('leaves out a listed post someone else wrote (co-authored or tagged), by its author handle', function () {
+    $list = benPosts();
+    $list['data'][0]['author'] = ['public_identifier' => 'Ben-Tomy'];
+    $list['data'][1]['author'] = ['public_identifier' => 'bhaskar-dev'];
+    Http::fake([
+        'unipile.test/v2/acc_ben/users/me/posts*' => Http::response($list),
+        'unipile.test/v2/acc_ben/users/me' => Http::response(['public_identifier' => 'ben-tomy', 'followers_count' => 10]),
+    ]);
+
+    $page = app(UnipileLinkedInPublicationCollector::class)->page($this->unipileChannel, null, CarbonImmutable::parse('2025-11-25'));
+
+    expect(array_map(fn (DiscoveredPublication $p): string => $p->providerPostId, $page->publications))->toBe(['7400'])
+        ->and($page->publications[0]->providerMetadata['author'])->toBe('ben-tomy');
+});
+
 it('stops at the cutoff', function () {
     Http::fake(['unipile.test/v2/acc_ben/users/me/posts*' => Http::response(benPosts('c2'))]);
 
