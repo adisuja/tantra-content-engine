@@ -187,6 +187,16 @@ it('never counts a LinkedIn post twice: once published by the Engine, or copied 
     expect(collect($r->json('data.by_profile'))->firstWhere('display_name', 'Scott Mate')['posts'])->toBe(0);
 });
 
+it('leaves out a copy of a post stored under another id: the Engine post\'s URN against the activity id Unipile lists', function () {
+    $mate = SocialAccount::factory()->create(['workspace_id' => $this->team->id, 'platform' => Platform::LinkedIn, 'status' => Status::Connected, 'display_name' => 'Nelbin Mate']);
+    crmInsPost($this, $this->linkedin, ['content' => "One AI now writes to every buyer on four channels.\nEmail and more.", 'published_at' => now()->subDays(2)]);
+    crmInsNative($mate, 'WyJhY3Rpdml0eTo3NTMz', 'One AI now writes to every buyer on four channels. Email and more.', over: ['provider_published_at' => now()->subDays(2)->addSeconds(40)]);
+    crmInsNative($mate, 'WyJhY3Rpdml0eTo3NTM0', 'A different post of the same day', over: ['provider_published_at' => now()->subDays(2)]);
+
+    $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk();
+    expect($r->json('data.totals.published'))->toBe(2)->and($r->json('data.totals.native'))->toBe(1);
+});
+
 it('reports every workspace the env map gives the team, even when provisioning linked one', function () {
     TantraWorkspaceLink::query()->create(['tantra_workspace_id' => 'ws_team', 'workspace_id' => $this->team->id, 'name' => 'Tantra']);
     $nayana = SocialAccount::factory()->create(['workspace_id' => $this->second->id, 'platform' => Platform::UnipileLinkedIn, 'status' => Status::Connected, 'platform_user_id' => 'acc_n']);

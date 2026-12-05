@@ -52,7 +52,7 @@ class CrmInsightsController extends Controller
 
         $answer = $ids === []
             ? self::empty()
-            : Cache::remember('tantra:crm-insights:v2:'.sha1($data['workspace'].'|'.implode(',', $ids).'|'.$days), self::CACHE_SECONDS, fn (): array => $this->build($ids, $days));
+            : Cache::remember('tantra:crm-insights:v3:'.sha1($data['workspace'].'|'.implode(',', $ids).'|'.$days), self::CACHE_SECONDS, fn (): array => $this->build($ids, $days));
 
         return response()->json(['data' => $answer])->header('Cache-Control', 'no-store, private');
     }
@@ -111,7 +111,7 @@ class CrmInsightsController extends Controller
                     ->values()->all(),
             ];
         });
-        $native = $this->native($ids, $start, $end);
+        $native = $this->native($ids, $start, $end, $rows);
         $rows = $rows->concat($native)->values();
 
         $byNetwork = $rows->groupBy('platform')->map(fn (Collection $group, string $platform): array => [
@@ -223,10 +223,15 @@ class CrmInsightsController extends Controller
      * 5 Dec 2026 copied the owner's posts) counts once, under the profile it belongs to; a post the Engine published is
      * never counted again here.
      *
+     * The same post can carry a different id under each channel (an Engine post keeps its URN, a copy read through Unipile
+     * its activity id), so a post is also matched by its text and time: the same opening words within 10 minutes of a post
+     * already counted under another profile is a copy and is left out, for OAuth channels not read through their own account.
+     *
      * @param  list<string>  $ids
+     * @param  Collection<int, array<string, mixed>>  $engineRows
      * @return Collection<int, array<string, mixed>>
      */
-    private function native(array $ids, \DateTimeInterface $start, \DateTimeInterface $end): Collection
+    private function native(array $ids, \DateTimeInterface $start, \DateTimeInterface $end, Collection $engineRows): Collection
     {
         $platforms = array_map(fn (Platform $p): string => $p->value, self::NATIVE_PLATFORMS);
         $channels = SocialAccount::query()->whereIn('workspace_id', $ids)->whereIn('platform', $platforms)->get()->keyBy(fn (SocialAccount $a): string => (string) $a->id);
@@ -260,6 +265,24 @@ class CrmInsightsController extends Controller
             ->unique(fn (AnalyticsPublication $p): string => (string) ($p->remote_id ?? $p->id))
             ->values();
 
+        $seen = $engineRows->map(fn (array $r): array => ['account' => (string) ($r['account'] ?? ''), 'text' => self::opening((string) $r['content']), 'at' => strtotime((string) $r['published_at']) ?: null])->all();
+        $kept = $kept->filter(function (AnalyticsPublication $p) use (&$seen, $rank): bool {
+            $text = self::opening((string) $p->excerpt);
+            $at = $p->provider_published_at?->getTimestamp();
+            $account = (string) $p->social_account_id;
+            // Only an OAuth channel read through someone else's account (rank above 0) can hold copies; teammates who post
+            // the same words at the same time on their own accounts are two posts.
+            $suspect = $rank->get($account, 2) > 0;
+            foreach ($suspect ? $seen : [] as $s) {
+                if ($s['account'] !== $account && $text !== '' && $s['text'] === $text && $at !== null && $s['at'] !== null && abs($s['at'] - $at) <= 600) {
+                    return false;
+                }
+            }
+            $seen[] = ['account' => $account, 'text' => $text, 'at' => $at];
+
+            return true;
+        })->values();
+
         $metrics = $this->publicationMetrics($kept->pluck('id')->all());
 
         return $kept->map(function (AnalyticsPublication $p) use ($channels, $metrics): array {
@@ -281,6 +304,12 @@ class CrmInsightsController extends Controller
                 'media' => $thumb === null ? [] : [['url' => $thumb, 'type' => 'image', 'mime' => null, 'width' => null, 'height' => null]],
             ];
         })->sortByDesc('published_at')->values();
+    }
+
+    /** The first 60 characters of a post, lower case with spaces folded, to tell a copy of the same post. */
+    private static function opening(string $text): string
+    {
+        return mb_substr(mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $text))), 0, 60);
     }
 
     /**
