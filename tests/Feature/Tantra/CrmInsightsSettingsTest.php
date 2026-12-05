@@ -274,6 +274,19 @@ it('counts a post once when one person has two channels (an old and a new connec
     expect(crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk()->json('data.totals.native'))->toBe(2);
 });
 
+it('reads a person through their live connection: their new channel\'s own posts count, the dead old one\'s do not', function () {
+    $old = crmInsMate($this, 'Timmy Joy', 'acc_t_old', 'timmy-joy');
+    $old->update(['status' => Status::Disconnected]);
+    $new = SocialAccount::factory()->create(['workspace_id' => $this->second->id, 'platform' => Platform::UnipileLinkedIn, 'status' => Status::Connected, 'platform_user_id' => 'acc_t_new', 'display_name' => 'Timmy Joy']);
+    crmInsNative($old, 'act-o1', 'Old only, cannot be checked', over: ['permalink' => 'https://www.linkedin.com/posts/timmy-joy_old-activity-1']);
+    crmInsNative($new, 'act-n1', 'His own on the new one', over: ['permalink' => 'https://www.linkedin.com/posts/timmy-joy_new-activity-2']);
+    crmInsNative($new, 'act-n2', 'Second own', over: ['permalink' => 'https://www.linkedin.com/posts/timmy-joy_new2-activity-3']);
+
+    $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk();
+    expect($r->json('data.totals.native'))->toBe(2)
+        ->and(collect($r->json('data.top'))->pluck('content')->sort()->values()->all())->toBe(['His own on the new one', 'Second own']);
+});
+
 it('does not show a LinkedIn channel as connected when its numbers cannot be read, though it can still publish', function () {
     DB::table('analytics_sync_states')->insert([
         'id' => (string) Str::uuid(), 'social_account_id' => $this->linkedin->id, 'workspace_id' => $this->team->id, 'network' => 'linkedin',
