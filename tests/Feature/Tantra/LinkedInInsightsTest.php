@@ -25,6 +25,7 @@ use App\Tantra\Analytics\CollectMetrics;
 use App\Tantra\Analytics\Collectors\UnipileLinkedInFollowerCollector;
 use App\Tantra\Analytics\Collectors\UnipileLinkedInMetricsCollector;
 use App\Tantra\Analytics\Collectors\UnipileLinkedInPublicationCollector;
+use App\Tantra\Analytics\Collectors\UnipileLinkedInReader;
 use App\Tantra\Analytics\Collectors\ZernioPageFollowerCollector;
 use App\Tantra\Analytics\Collectors\ZernioPageMetricsCollector;
 use App\Tantra\Analytics\Collectors\ZernioPagePublicationCollector;
@@ -211,6 +212,22 @@ it('says no Unipile account is matched for an OAuth LinkedIn profile without one
         ->toThrow(AnalyticsCollectionException::class, 'no Unipile account matched for this LinkedIn profile');
     expect(fn () => app(UnipileLinkedInPublicationCollector::class)->page($channel, null, CarbonImmutable::parse('2025-11-25')))
         ->toThrow(AnalyticsCollectionException::class, 'no Unipile account matched for this LinkedIn profile');
+    Http::assertNothingSent();
+});
+
+it('reads a teammate\'s OAuth LinkedIn through their own matched account, never the review owner\'s', function () {
+    Http::fake();
+    MemberProfile::query()->create(['user_id' => $this->adi->id, 'unipile_account_id' => 'acc_adi', 'linkedin_name' => 'Adithya Murali', 'unipile_status' => 'connected']);
+    MemberProfile::query()->create(['user_id' => $this->ben->id, 'unipile_account_id' => 'acc_ben_own', 'unipile_name' => 'Ben Tomy', 'unipile_status' => 'connected']);
+    $reader = app(UnipileLinkedInReader::class);
+
+    $own = SocialAccount::factory()->linkedin()->create(['workspace_id' => $this->adiWs->id, 'display_name' => 'Adithya Murali']);
+    $ben = SocialAccount::factory()->linkedin()->create(['workspace_id' => $this->adiWs->id, 'display_name' => 'ben tomy']);
+    $stranger = SocialAccount::factory()->linkedin()->create(['workspace_id' => $this->adiWs->id, 'display_name' => 'Scott Somebody']);
+
+    expect($reader->accountFor($own))->toBe('acc_adi')
+        ->and($reader->accountFor($ben))->toBe('acc_ben_own')
+        ->and(fn () => $reader->accountFor($stranger))->toThrow(AnalyticsCollectionException::class, 'no Unipile account matched for this LinkedIn profile');
     Http::assertNothingSent();
 });
 
