@@ -65,7 +65,7 @@ it('counts the numbers of the mapped team only', function () {
     Post::factory()->forAccount($this->linkedin)->create(['status' => PostStatus::Failed, 'content' => 'Broke']);
 
     $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk()->assertHeader('Cache-Control', 'no-store, private');
-    expect($r->json('data.totals'))->toBe(['posts' => 4, 'published' => 2, 'scheduled' => 1, 'failed' => 1, 'impressions' => 1500, 'engagements' => 70])
+    expect($r->json('data.totals'))->toBe(['posts' => 4, 'published' => 2, 'scheduled' => 1, 'failed' => 1, 'removed' => 0, 'impressions' => 1500, 'engagements' => 70])
         ->and(collect($r->json('data.by_network'))->pluck('platform')->sort()->values()->all())->toBe(['linkedin', 'x'])
         ->and(collect($r->json('data.top'))->pluck('content')->all())->toBe(['A post', 'On X'])
         ->and($r->json('data.updated_at'))->not->toBeNull();
@@ -105,6 +105,30 @@ it('caps top at 10, best engagements first then impressions, and only https link
         ->and($top[1]['content'])->toBe('Post 12')
         ->and(collect($top)->pluck('engagements')->all())->toBe([12, 12, 11, 10, 9, 8, 7, 6, 5, 4])
         ->and($top[1]['platform_url'])->toBe('https://example.test/p');
+});
+
+it('leaves a post the network took down out of the posts and counts it as removed', function () {
+    crmInsPost($this, $this->linkedin, ['content' => 'Live']);
+    $gone = crmInsPost($this, $this->x, ['content' => 'Publishing check'], ['impressions_count' => null, 'engagement_count' => null]);
+    AnalyticsPublication::query()->where('post_id', $gone->id)->update(['availability' => 'deleted']);
+
+    $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk();
+    expect($r->json('data.totals.published'))->toBe(1)
+        ->and($r->json('data.totals.removed'))->toBe(1)
+        ->and(collect($r->json('data.by_network'))->pluck('platform')->all())->toBe(['linkedin'])
+        ->and(collect($r->json('data.top'))->pluck('content')->all())->toBe(['Live'])
+        ->and(collect($r->json('data.by_profile'))->firstWhere('platform', 'x')['posts'])->toBe(0);
+});
+
+it('says why a profile\'s numbers cannot be read when its last read failed for good', function () {
+    \Illuminate\Support\Facades\DB::table('analytics_sync_states')->insert([
+        'id' => (string) \Illuminate\Support\Str::uuid(), 'social_account_id' => $this->x->id, 'workspace_id' => $this->team->id, 'network' => 'x',
+        'identity_key' => 'x-test', 'collector' => 'publication_backfill', 'status' => 'failed', 'last_error_category' => 'plan_required', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $profiles = collect(crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk()->json('data.by_profile'));
+    expect($profiles->firstWhere('platform', 'x')['blocked'])->toBe('plan_required')
+        ->and($profiles->firstWhere('platform', 'linkedin')['blocked'])->toBeNull();
 });
 
 it('refuses a days value that is not 7, 30 or 90', function () {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tantra\Http\Controllers\Api;
 
 use App\Dto\MediaItem;
+use App\Enums\Analytics\PublicationAvailability;
 use App\Enums\Post\Status as PostStatus;
 use App\Enums\SocialAccount\Status as AccountStatus;
 use App\Http\Controllers\Controller;
@@ -62,6 +63,10 @@ class CrmInsightsController extends Controller
 
         $published = Post::query()->whereIn('workspace_id', $ids)->where('status', PostStatus::Published->value)
             ->whereBetween('published_at', [$start, $end])->with('socialAccount')->get();
+        // A post taken down on the network since (a publishing check, a post someone removed) has no numbers left to read: it is
+        // counted apart as removed, never as a post with unknown reach (5 Dec 2026).
+        $removed = $this->removed($published->pluck('id')->all());
+        $published = $published->reject(fn (Post $post): bool => isset($removed[(string) $post->id]))->values();
         $scheduled = Post::query()->whereIn('workspace_id', $ids)->where('status', PostStatus::Scheduled->value)->whereBetween('scheduled_at', [$start, $end])->count();
         $failed = Post::query()->whereIn('workspace_id', $ids)->where('status', PostStatus::Failed->value)->whereBetween('updated_at', [$start, $end])->count();
 
@@ -114,6 +119,7 @@ class CrmInsightsController extends Controller
                 'published' => $rows->count(),
                 'scheduled' => $scheduled,
                 'failed' => $failed,
+                'removed' => count($removed),
                 'impressions' => self::sum($rows->pluck('impressions')),
                 'engagements' => self::sum($rows->pluck('engagements')),
             ],
@@ -136,8 +142,13 @@ class CrmInsightsController extends Controller
     {
         $accounts = SocialAccount::query()->whereIn('workspace_id', $ids)->orderBy('created_at')->limit(200)->get();
         $byAccount = $rows->groupBy(fn (array $r): string => (string) ($r['account'] ?? ''));
+        // Why the network's numbers cannot be read for a profile, when its last read failed for good (for example X's plan_required:
+        // the X app has no API credits). Null when reads work.
+        $blocked = DB::table('analytics_sync_states')->whereIn('social_account_id', $accounts->pluck('id')->all())
+            ->where('status', 'failed')->whereNotNull('last_error_category')
+            ->pluck('last_error_category', 'social_account_id');
 
-        return $accounts->map(function (SocialAccount $a) use ($byAccount): array {
+        return $accounts->map(function (SocialAccount $a) use ($byAccount, $blocked): array {
             $group = $byAccount->get((string) $a->id, new Collection);
 
             return [
@@ -149,6 +160,7 @@ class CrmInsightsController extends Controller
                 'posts' => $group->count(),
                 'impressions' => self::sum($group->pluck('impressions')),
                 'engagements' => self::sum($group->pluck('engagements')),
+                'blocked' => $blocked->get((string) $a->id),
             ];
         })->sortByDesc(fn (array $p): array => [$p['posts'], $p['impressions'] ?? -1])->values()->all();
     }
@@ -181,6 +193,24 @@ class CrmInsightsController extends Controller
                 $known = array_filter($parts, fn ($v): bool => $v !== null);
                 $engagements = $row->engagement_count !== null ? (int) $row->engagement_count : ($known === [] ? null : (int) array_sum($known));
                 $out[$row->post_id] = ['impressions' => $row->impressions_count === null ? null : (int) $row->impressions_count, 'engagements' => $engagements];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The posts whose publication the network has since taken down, keyed by post id.
+     *
+     * @param  list<string>  $postIds
+     * @return array<string, true>
+     */
+    private function removed(array $postIds): array
+    {
+        $out = [];
+        foreach (array_chunk($postIds, 500) as $chunk) {
+            foreach (DB::table('analytics_publications')->whereIn('post_id', $chunk)->where('availability', PublicationAvailability::Deleted->value)->pluck('post_id') as $id) {
+                $out[(string) $id] = true;
             }
         }
 
