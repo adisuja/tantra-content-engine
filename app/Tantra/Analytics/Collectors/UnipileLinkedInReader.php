@@ -255,6 +255,61 @@ class UnipileLinkedInReader
         return null;
     }
 
+    /**
+     * The LinkedIn handle (public identifier) of the person a Unipile account belongs to: the team profile's when it is
+     * known, else users/me (cached with the follower read). Null when neither says.
+     */
+    public function ownHandle(string $accountId): ?string
+    {
+        $known = MemberProfile::query()->where('unipile_account_id', $accountId)->whereNotNull('linkedin_public_identifier')->value('linkedin_public_identifier');
+        if (is_string($known) && $known !== '') {
+            return mb_strtolower($known);
+        }
+        $key = "tantra:insights:unipile-me:{$accountId}";
+        $me = Cache::get($key);
+        if (! is_array($me)) {
+            try {
+                $answer = $this->unipile->profile($accountId);
+            } catch (Throwable) {
+                return null;
+            }
+            if ($answer['data'] === null) {
+                return null;
+            }
+            $me = $answer['data'];
+            Cache::put($key, $me, now()->addHours(self::PROFILE_TTL_HOURS));
+        }
+        $handle = $me['public_identifier'] ?? null;
+
+        return is_string($handle) && $handle !== '' ? mb_strtolower($handle) : null;
+    }
+
+    /**
+     * Who wrote a listed post, by LinkedIn handle: Unipile's author, else the handle in the post's link
+     * (linkedin.com/posts/<handle>_...). Null when neither says.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    public static function authorHandle(array $item): ?string
+    {
+        $author = $item['author']['public_identifier'] ?? null;
+        if (is_string($author) && $author !== '') {
+            return mb_strtolower($author);
+        }
+
+        return self::handleInLink(is_string($item['share_url'] ?? null) ? $item['share_url'] : null);
+    }
+
+    /** The author's handle in a LinkedIn post link (linkedin.com/posts/<handle>_<slug>-activity-...), or null. */
+    public static function handleInLink(?string $url): ?string
+    {
+        if ($url === null || ! preg_match('~linkedin\.com/posts/([^/_?]+)_~i', $url, $m)) {
+            return null;
+        }
+
+        return mb_strtolower(rawurldecode($m[1]));
+    }
+
     /** @param array<string, mixed> $item */
     public static function publishedAt(array $item): ?CarbonImmutable
     {

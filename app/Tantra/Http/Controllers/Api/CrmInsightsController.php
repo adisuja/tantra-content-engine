@@ -14,7 +14,9 @@ use App\Models\AnalyticsPublication;
 use App\Models\Post;
 use App\Models\SocialAccount;
 use App\Tantra\Analytics\Collectors\UnipileLinkedInReader;
+use App\Tantra\Boost\MemberProfile;
 use App\Tantra\Crm\CrmContent;
+use App\Tantra\Engagement\EngagementChannels;
 use App\Tantra\Review\Models\WorkspaceSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -45,14 +47,26 @@ class CrmInsightsController extends Controller
         $data = $request->validate([
             'workspace' => ['required', 'string', 'max:100'],
             'days' => ['required', 'integer', 'in:7,30,90'],
+            // The team's LinkedIn handles (the CRM's Engagement team roster, 6 Dec 2026): a profile in a reporting workspace counts
+            // only when it is one of these people. Profiles in the team's own linked workspace and company pages always count.
+            'team' => ['sometimes', 'nullable', 'array', 'max:200'],
+            'team.*' => ['string', 'max:120'],
         ]);
         // Every teammate's workspace and the company page's, not only the mapped one (5 Dec 2026).
         $ids = CrmContent::reportingWorkspaceIds($data['workspace']);
         $days = (int) $data['days'];
+        $team = isset($data['team']) && is_array($data['team'])
+            ? array_values(array_unique(array_filter(array_map(fn ($h): string => mb_strtolower(trim((string) $h)), $data['team']))))
+            : null;
+        sort($ids);
+        if ($team !== null) {
+            sort($team);
+        }
+        $home = EngagementChannels::engineWorkspaces($data['workspace']);
 
         $answer = $ids === []
             ? self::empty()
-            : Cache::remember('tantra:crm-insights:v3:'.sha1($data['workspace'].'|'.implode(',', $ids).'|'.$days), self::CACHE_SECONDS, fn (): array => $this->build($ids, $days));
+            : Cache::remember('tantra:crm-insights:v4:'.sha1($data['workspace'].'|'.implode(',', $ids).'|'.$days.'|'.($team === null ? '*' : implode(',', $team))), self::CACHE_SECONDS, fn (): array => $this->build($ids, $days, $team, $home));
 
         return response()->json(['data' => $answer])->header('Cache-Control', 'no-store, private');
     }
@@ -65,21 +79,31 @@ class CrmInsightsController extends Controller
 
     /**
      * @param  list<string>  $ids
+     * @param  list<string>|null  $team
+     * @param  list<string>  $home
      * @return array<string, mixed>
      */
-    private function build(array $ids, int $days): array
+    private function build(array $ids, int $days, ?array $team = null, array $home = []): array
     {
         $end = now()->utc();
         $start = $end->copy()->subDays($days);
 
-        $published = Post::query()->whereIn('workspace_id', $ids)->where('status', PostStatus::Published->value)
+        // Only the team's profiles (6 Dec 2026): someone outside the team account (another Tantra user's LinkedIn) is never
+        // counted, even when their workspace is one the report reads.
+        $accounts = SocialAccount::query()->whereIn('workspace_id', $ids)->orderBy('created_at')->limit(200)->get();
+        $handles = $accounts->mapWithKeys(fn (SocialAccount $a): array => [(string) $a->id => self::handleOf($a)]);
+        $accounts = $accounts->filter(fn (SocialAccount $a): bool => self::onTeam($a, $handles->get((string) $a->id), $team, $home))->values();
+        $allowed = $accounts->pluck('id')->map(fn ($id): string => (string) $id)->all();
+        $teamPosts = fn ($q) => $q->where(fn ($w) => $w->whereNull('social_account_id')->orWhereIn('social_account_id', $allowed));
+
+        $published = Post::query()->whereIn('workspace_id', $ids)->where('status', PostStatus::Published->value)->where($teamPosts)
             ->whereBetween('published_at', [$start, $end])->with('socialAccount')->get();
         // A post taken down on the network since (a publishing check, a post someone removed) has no numbers left to read: it is
         // counted apart as removed, never as a post with unknown reach (5 Dec 2026).
         $removed = $this->removed($published->pluck('id')->all());
         $published = $published->reject(fn (Post $post): bool => isset($removed[(string) $post->id]))->values();
-        $scheduled = Post::query()->whereIn('workspace_id', $ids)->where('status', PostStatus::Scheduled->value)->whereBetween('scheduled_at', [$start, $end])->count();
-        $failed = Post::query()->whereIn('workspace_id', $ids)->where('status', PostStatus::Failed->value)->whereBetween('updated_at', [$start, $end])->count();
+        $scheduled = Post::query()->whereIn('workspace_id', $ids)->where('status', PostStatus::Scheduled->value)->where($teamPosts)->whereBetween('scheduled_at', [$start, $end])->count();
+        $failed = Post::query()->whereIn('workspace_id', $ids)->where('status', PostStatus::Failed->value)->where($teamPosts)->whereBetween('updated_at', [$start, $end])->count();
 
         $metrics = $this->metrics($published->pluck('id')->all());
         $rows = $published->map(function (Post $post) use ($metrics): array {
@@ -111,7 +135,7 @@ class CrmInsightsController extends Controller
                     ->values()->all(),
             ];
         });
-        $native = $this->native($ids, $start, $end, $rows);
+        $native = $this->native($accounts, $handles->all(), $start, $end, $rows);
         $rows = $rows->concat($native)->values();
 
         $byNetwork = $rows->groupBy('platform')->map(fn (Collection $group, string $platform): array => [
@@ -121,7 +145,7 @@ class CrmInsightsController extends Controller
             'engagements' => self::sum($group->pluck('engagements')),
         ])->sortByDesc('posts')->values()->all();
 
-        $byProfile = $this->profiles($ids, $rows);
+        $byProfile = $this->profiles($accounts, $rows);
         $rows = $rows->map(fn (array $r): array => array_diff_key($r, ['account' => true]));
 
         $top = $rows->sort(fn (array $a, array $b): int => [$b['engagements'] ?? -1, $b['impressions'] ?? -1] <=> [$a['engagements'] ?? -1, $a['impressions'] ?? -1])
@@ -150,13 +174,12 @@ class CrmInsightsController extends Controller
      * AF-09: every profile connected to the team's workspaces with its numbers for the period, the busiest first. A profile
      * with no post in the period still shows (posts 0, numbers null). The account's own id never leaves here.
      *
-     * @param  list<string>  $ids
+     * @param  Collection<int, SocialAccount>  $accounts
      * @param  Collection<int, array<string, mixed>>  $rows
      * @return list<array<string, mixed>>
      */
-    private function profiles(array $ids, Collection $rows): array
+    private function profiles(Collection $accounts, Collection $rows): array
     {
-        $accounts = SocialAccount::query()->whereIn('workspace_id', $ids)->orderBy('created_at')->limit(200)->get();
         $byAccount = $rows->groupBy(fn (array $r): string => (string) ($r['account'] ?? ''));
         // Why the network's numbers cannot be read for a profile, when its last read failed for good (for example X's plan_required:
         // the X app has no API credits). Null when reads work.
@@ -166,18 +189,22 @@ class CrmInsightsController extends Controller
 
         return $accounts->map(function (SocialAccount $a) use ($byAccount, $blocked): array {
             $group = $byAccount->get((string) $a->id, new Collection);
+            $why = $blocked->get((string) $a->id);
 
             return [
                 'platform' => $a->platform?->value ?? 'unknown',
                 'display_name' => $a->display_name ?: $a->username,
                 'username' => $a->username,
                 'avatar' => self::https($a->avatar_url),
-                'connected' => $a->status === AccountStatus::Connected,
+                // Connected means its numbers can be read too (6 Dec 2026): an OAuth LinkedIn channel can publish, but with no
+                // Unipile account behind it (permission) nothing about its posts can be read, so it is not shown as connected.
+                'connected' => $a->status === AccountStatus::Connected && $why !== 'permission',
+                'can_publish' => $a->status === AccountStatus::Connected,
                 'posts' => $group->count(),
                 'native_posts' => $group->where('origin', 'native')->count(),
                 'impressions' => self::sum($group->pluck('impressions')),
                 'engagements' => self::sum($group->pluck('engagements')),
-                'blocked' => $blocked->get((string) $a->id),
+                'blocked' => $why,
             ];
         })->sortByDesc(fn (array $p): array => [$p['posts'], $p['impressions'] ?? -1])->values()->all();
     }
@@ -227,14 +254,20 @@ class CrmInsightsController extends Controller
      * its activity id), so a post is also matched by its text and time: the same opening words within 10 minutes of a post
      * already counted under another profile is a copy and is left out, for OAuth channels not read through their own account.
      *
-     * @param  list<string>  $ids
+     * Only posts the channel's own person wrote count (6 Dec 2026): a post whose author handle (stored at discovery, else
+     * the handle in its link) is someone else's is left out, and the same post read under two channels of one person (an
+     * old and a new connection) counts once.
+     *
+     * @param  Collection<int, SocialAccount>  $accounts
+     * @param  array<string, ?string>  $handles
      * @param  Collection<int, array<string, mixed>>  $engineRows
      * @return Collection<int, array<string, mixed>>
      */
-    private function native(array $ids, \DateTimeInterface $start, \DateTimeInterface $end, Collection $engineRows): Collection
+    private function native(Collection $accounts, array $handles, \DateTimeInterface $start, \DateTimeInterface $end, Collection $engineRows): Collection
     {
         $platforms = array_map(fn (Platform $p): string => $p->value, self::NATIVE_PLATFORMS);
-        $channels = SocialAccount::query()->whereIn('workspace_id', $ids)->whereIn('platform', $platforms)->get()->keyBy(fn (SocialAccount $a): string => (string) $a->id);
+        $channels = $accounts->filter(fn (SocialAccount $a): bool => in_array($a->platform?->value, $platforms, true))->keyBy(fn (SocialAccount $a): string => (string) $a->id);
+        $ids = $channels->pluck('workspace_id')->map(fn ($id): string => (string) $id)->unique()->values()->all();
         if ($channels->isEmpty()) {
             return new Collection;
         }
@@ -260,25 +293,43 @@ class CrmInsightsController extends Controller
             return $member !== null && $owner !== null && (string) $member->user_id === (string) $owner ? 0 : ($member !== null ? 1 : 2);
         });
 
+        $known = array_values(array_filter($handles));
+        $pubs = $pubs->reject(function (AnalyticsPublication $p) use ($handles, $known): bool {
+            $author = self::authorOf($p);
+            if ($author === null) {
+                return false;
+            }
+            $own = $handles[(string) $p->social_account_id] ?? null;
+
+            // Someone else's post: the channel's own handle is known and differs, or (own handle unknown) it is another
+            // profile's handle in this report.
+            return $own !== null ? $author !== $own : in_array($author, $known, true);
+        });
+        $person = fn (string $account): string => $handles[$account] ?? mb_strtolower(trim((string) $channels->get($account)?->display_name));
+
         $kept = $pubs->reject(fn (AnalyticsPublication $p): bool => $p->remote_id !== null && $engineRemote->has($p->remote_id))
             ->sortBy(fn (AnalyticsPublication $p): array => [$rank->get((string) $p->social_account_id, 2), $p->first_seen_at?->getTimestamp() ?? PHP_INT_MAX])
             ->unique(fn (AnalyticsPublication $p): string => (string) ($p->remote_id ?? $p->id))
             ->values();
 
         $seen = $engineRows->map(fn (array $r): array => ['account' => (string) ($r['account'] ?? ''), 'text' => self::opening((string) $r['content']), 'at' => strtotime((string) $r['published_at']) ?: null])->all();
-        $kept = $kept->filter(function (AnalyticsPublication $p) use (&$seen, $rank): bool {
+        $seen = array_map(fn (array $s): array => [...$s, 'person' => $person($s['account'])], $seen);
+        $kept = $kept->filter(function (AnalyticsPublication $p) use (&$seen, $rank, $person): bool {
             $text = self::opening((string) $p->excerpt);
             $at = $p->provider_published_at?->getTimestamp();
             $account = (string) $p->social_account_id;
             // Only an OAuth channel read through someone else's account (rank above 0) can hold copies; teammates who post
             // the same words at the same time on their own accounts are two posts.
             $suspect = $rank->get($account, 2) > 0;
-            foreach ($suspect ? $seen : [] as $s) {
-                if ($s['account'] !== $account && $text !== '' && $s['text'] === $text && $at !== null && $s['at'] !== null && abs($s['at'] - $at) <= 600) {
+            $who = $person($account);
+            foreach ($seen as $s) {
+                // The same person's post read again under their other channel (an old and a new connection) is one post.
+                $samePerson = $who !== '' && $s['person'] === $who;
+                if (($suspect || $samePerson) && $s['account'] !== $account && $text !== '' && $s['text'] === $text && $at !== null && $s['at'] !== null && abs($s['at'] - $at) <= 600) {
                     return false;
                 }
             }
-            $seen[] = ['account' => $account, 'text' => $text, 'at' => $at];
+            $seen[] = ['account' => $account, 'person' => $who, 'text' => $text, 'at' => $at];
 
             return true;
         })->values();
@@ -304,6 +355,47 @@ class CrmInsightsController extends Controller
                 'media' => $thumb === null ? [] : [['url' => $thumb, 'type' => 'image', 'mime' => null, 'width' => null, 'height' => null]],
             ];
         })->sortByDesc('published_at')->values();
+    }
+
+    /**
+     * Whether a profile is the team's: a company page, a channel in the team's own linked workspace, or a person whose
+     * LinkedIn handle is on the team roster. With no roster given every profile counts (older CRMs).
+     *
+     * @param  list<string>|null  $team
+     * @param  list<string>  $home
+     */
+    private static function onTeam(SocialAccount $a, ?string $handle, ?array $team, array $home): bool
+    {
+        if ($team === null || in_array((string) $a->workspace_id, $home, true)) {
+            return true;
+        }
+        if (in_array($a->platform, [Platform::ZernioLinkedInPage, Platform::LinkedInPage], true)) {
+            return true;
+        }
+
+        return $handle !== null && in_array($handle, $team, true);
+    }
+
+    /** A LinkedIn profile's own handle, from the team profile its Unipile account or name matches; null when unknown. */
+    private static function handleOf(SocialAccount $a): ?string
+    {
+        $profile = match ($a->platform) {
+            Platform::UnipileLinkedIn => blank($a->platform_user_id) ? null : MemberProfile::query()->where('unipile_account_id', $a->platform_user_id)->first(),
+            Platform::LinkedIn => UnipileLinkedInReader::memberFor($a),
+            default => null,
+        };
+        $handle = $profile?->linkedin_public_identifier;
+
+        return is_string($handle) && $handle !== '' ? mb_strtolower($handle) : null;
+    }
+
+    /** Who wrote a discovered publication: the author stored at discovery, else the handle in its link. */
+    private static function authorOf(AnalyticsPublication $p): ?string
+    {
+        $meta = is_array($p->provider_metadata) ? $p->provider_metadata : [];
+        $author = $meta['author'] ?? null;
+
+        return is_string($author) && $author !== '' ? mb_strtolower($author) : UnipileLinkedInReader::handleInLink($p->permalink);
     }
 
     /** The first 60 characters of a post, lower case with spaces folded, to tell a copy of the same post. */

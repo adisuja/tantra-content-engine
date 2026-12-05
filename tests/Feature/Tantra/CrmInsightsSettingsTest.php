@@ -206,6 +206,70 @@ it('reports every workspace the env map gives the team, even when provisioning l
         ->and(crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->json('data.totals.native'))->toBe(1);
 });
 
+/** A teammate's Unipile LinkedIn channel in the second workspace, matched to a team profile with this handle. */
+function crmInsMate(object $test, string $name, string $account, ?string $handle): SocialAccount
+{
+    $user = User::factory()->create(['account_id' => $test->owner->account_id]);
+    MemberProfile::query()->create(['user_id' => $user->id, 'unipile_account_id' => $account, 'linkedin_name' => $name, 'linkedin_public_identifier' => $handle, 'unipile_status' => 'connected']);
+
+    return SocialAccount::factory()->create(['workspace_id' => $test->second->id, 'platform' => Platform::UnipileLinkedIn, 'status' => Status::Connected, 'platform_user_id' => $account, 'display_name' => $name]);
+}
+
+it('counts only the team roster\'s profiles when the CRM sends it: someone outside the team account is left out everywhere', function () {
+    TantraWorkspaceLink::query()->create(['tantra_workspace_id' => 'ws_team', 'workspace_id' => $this->team->id, 'name' => 'Tantra']);
+    $bhaskar = crmInsMate($this, 'Bhaskar Dev', 'acc_b', 'bhaskar-dev');
+    $abhay = crmInsMate($this, 'Abhay Rajesh', 'acc_a', 'abhay-rajesh');
+    crmInsNative($bhaskar, 'urn:li:share:30', 'Bhaskar post', over: ['permalink' => 'https://www.linkedin.com/posts/bhaskar-dev_bhaskar-post-activity-30']);
+    crmInsNative($abhay, 'urn:li:share:31', 'Abhay post', over: ['permalink' => 'https://www.linkedin.com/posts/abhay-rajesh_abhay-post-activity-31']);
+    crmInsPost($this, $abhay, ['content' => 'Abhay through the Engine']);
+    crmInsNative($this->linkedin, 'urn:li:share:32', 'Home workspace post');
+
+    $all = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk();
+    expect($all->json('data.totals.published'))->toBe(4);
+
+    $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30, 'team' => ['Bhaskar-Dev', 'nayana-b-sen']])->assertOk();
+    $names = collect($r->json('data.by_profile'))->pluck('display_name');
+    expect($r->json('data.totals.published'))->toBe(2)
+        ->and($r->json('data.totals.native'))->toBe(2)
+        ->and($names)->toContain('Bhaskar Dev')->not->toContain('Abhay Rajesh')
+        ->and(collect($r->json('data.top'))->pluck('content')->sort()->values()->all())->toBe(['Bhaskar post', 'Home workspace post']);
+});
+
+it('counts only posts the channel\'s own person wrote: a co-authored or tagged post by someone else is left out', function () {
+    $bhaskar = crmInsMate($this, 'Bhaskar Dev', 'acc_b', 'bhaskar-dev');
+    $scott = SocialAccount::factory()->create(['workspace_id' => $this->team->id, 'platform' => Platform::LinkedIn, 'status' => Status::Connected, 'display_name' => 'scott mcarthur']);
+    crmInsNative($bhaskar, 'act-1', 'His own', over: ['permalink' => 'https://www.linkedin.com/posts/bhaskar-dev_his-own-activity-1']);
+    crmInsNative($bhaskar, 'act-2', 'A client wrote this', over: ['permalink' => 'https://www.linkedin.com/posts/greejo-john-4b2b2724_client-activity-2']);
+    crmInsNative($bhaskar, 'act-3', 'Stored author wins', over: ['permalink' => 'https://www.linkedin.com/posts/bhaskar-dev_x-activity-3', 'provider_metadata' => ['author' => 'someone-else']]);
+    crmInsNative($scott, 'act-4', 'Bhaskar post in scott list', over: ['permalink' => 'https://www.linkedin.com/posts/bhaskar-dev_y-activity-4']);
+
+    $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk();
+    $profiles = collect($r->json('data.by_profile'));
+    expect($r->json('data.totals.native'))->toBe(1)
+        ->and($profiles->firstWhere('display_name', 'Bhaskar Dev')['posts'])->toBe(1)
+        ->and($profiles->firstWhere('display_name', 'scott mcarthur')['posts'])->toBe(0);
+});
+
+it('counts a post once when one person has two channels (an old and a new connection) listing it', function () {
+    $old = SocialAccount::factory()->create(['workspace_id' => $this->second->id, 'platform' => Platform::UnipileLinkedIn, 'status' => Status::Disconnected, 'platform_user_id' => 'acc_t_old', 'display_name' => 'Timmy Joy']);
+    $new = SocialAccount::factory()->create(['workspace_id' => $this->second->id, 'platform' => Platform::UnipileLinkedIn, 'status' => Status::Connected, 'platform_user_id' => 'acc_t_new', 'display_name' => 'Timmy Joy']);
+    crmInsNative($old, 'act-old-1', 'Same post on both', over: ['first_seen_at' => now()->subDays(3)]);
+    crmInsNative($new, 'act-new-1', 'Same post on both', over: ['first_seen_at' => now()->subDay()]);
+    crmInsNative($new, 'act-new-2', 'Only on the new one');
+
+    expect(crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk()->json('data.totals.native'))->toBe(2);
+});
+
+it('does not show a LinkedIn channel as connected when its numbers cannot be read, though it can still publish', function () {
+    DB::table('analytics_sync_states')->insert([
+        'id' => (string) Str::uuid(), 'social_account_id' => $this->linkedin->id, 'workspace_id' => $this->team->id, 'network' => 'linkedin',
+        'identity_key' => 'li-test', 'collector' => 'publication_backfill', 'status' => 'failed', 'last_error_category' => 'permission', 'created_at' => now(), 'updated_at' => now(),
+    ]);
+
+    $li = collect(crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk()->json('data.by_profile'))->firstWhere('platform', 'linkedin');
+    expect($li['connected'])->toBeFalse()->and($li['can_publish'])->toBeTrue()->and($li['blocked'])->toBe('permission');
+});
+
 it('refuses a days value that is not 7, 30 or 90', function () {
     crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 5])->assertStatus(422);
     crmIns($this, 'insights', ['workspace' => 'ws_team'])->assertStatus(422);
