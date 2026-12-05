@@ -7,11 +7,15 @@ namespace App\Tantra\Http\Controllers\Api;
 use App\Dto\MediaItem;
 use App\Enums\Analytics\PublicationAvailability;
 use App\Enums\Post\Status as PostStatus;
+use App\Enums\SocialAccount\Platform;
 use App\Enums\SocialAccount\Status as AccountStatus;
 use App\Http\Controllers\Controller;
+use App\Models\AnalyticsPublication;
 use App\Models\Post;
 use App\Models\SocialAccount;
+use App\Tantra\Analytics\Collectors\UnipileLinkedInReader;
 use App\Tantra\Crm\CrmContent;
+use App\Tantra\Review\Models\WorkspaceSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -30,18 +34,25 @@ class CrmInsightsController extends Controller
 {
     private const CACHE_SECONDS = 300;
 
+    /**
+     * Networks whose posts made on the network itself never become Engine posts (ImportExternalPosts skips them, PRD 25.7):
+     * their own posts are read here straight from the discovered publications, with the same daily numbers.
+     */
+    private const NATIVE_PLATFORMS = [Platform::LinkedIn, Platform::ZernioLinkedInPage, Platform::UnipileLinkedIn];
+
     public function __invoke(Request $request): JsonResponse
     {
         $data = $request->validate([
             'workspace' => ['required', 'string', 'max:100'],
             'days' => ['required', 'integer', 'in:7,30,90'],
         ]);
-        $ids = CrmContent::workspaceIds($data['workspace']);
+        // Every teammate's workspace and the company page's, not only the mapped one (5 Dec 2026).
+        $ids = CrmContent::reportingWorkspaceIds($data['workspace']);
         $days = (int) $data['days'];
 
         $answer = $ids === []
             ? self::empty()
-            : Cache::remember('tantra:crm-insights:'.sha1($data['workspace'].'|'.implode(',', $ids).'|'.$days), self::CACHE_SECONDS, fn (): array => $this->build($ids, $days));
+            : Cache::remember('tantra:crm-insights:v2:'.sha1($data['workspace'].'|'.implode(',', $ids).'|'.$days), self::CACHE_SECONDS, fn (): array => $this->build($ids, $days));
 
         return response()->json(['data' => $answer])->header('Cache-Control', 'no-store, private');
     }
@@ -78,6 +89,7 @@ class CrmInsightsController extends Controller
                 'id' => (string) $post->id,
                 'account' => $post->social_account_id === null ? null : (string) $post->social_account_id,
                 'platform' => $post->platform?->value ?? 'unknown',
+                'origin' => 'engine',
                 'content' => (string) $post->content,
                 'display_name' => $post->display_name,
                 'published_at' => $post->published_at?->utc()->toIso8601String(),
@@ -99,6 +111,8 @@ class CrmInsightsController extends Controller
                     ->values()->all(),
             ];
         });
+        $native = $this->native($ids, $start, $end);
+        $rows = $rows->concat($native)->values();
 
         $byNetwork = $rows->groupBy('platform')->map(fn (Collection $group, string $platform): array => [
             'platform' => $platform,
@@ -117,6 +131,8 @@ class CrmInsightsController extends Controller
             'totals' => [
                 'posts' => $rows->count() + $scheduled + $failed,
                 'published' => $rows->count(),
+                // Of those, the posts made on the network itself (LinkedIn), not through the Engine.
+                'native' => $native->count(),
                 'scheduled' => $scheduled,
                 'failed' => $failed,
                 'removed' => count($removed),
@@ -158,6 +174,7 @@ class CrmInsightsController extends Controller
                 'avatar' => self::https($a->avatar_url),
                 'connected' => $a->status === AccountStatus::Connected,
                 'posts' => $group->count(),
+                'native_posts' => $group->where('origin', 'native')->count(),
                 'impressions' => self::sum($group->pluck('impressions')),
                 'engagements' => self::sum($group->pluck('engagements')),
                 'blocked' => $blocked->get((string) $a->id),
@@ -197,6 +214,105 @@ class CrmInsightsController extends Controller
         }
 
         return $out;
+    }
+
+    /**
+     * The LinkedIn posts the team's profiles made on LinkedIn itself in the period, from the publications the Engine
+     * discovered (Unipile for people, Zernio for the company page): live ones not tied to an Engine post, with their latest
+     * daily numbers. A post listed under more than one profile (an OAuth channel read through the review owner before
+     * 5 Dec 2026 copied the owner's posts) counts once, under the profile it belongs to; a post the Engine published is
+     * never counted again here.
+     *
+     * @param  list<string>  $ids
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function native(array $ids, \DateTimeInterface $start, \DateTimeInterface $end): Collection
+    {
+        $platforms = array_map(fn (Platform $p): string => $p->value, self::NATIVE_PLATFORMS);
+        $channels = SocialAccount::query()->whereIn('workspace_id', $ids)->whereIn('platform', $platforms)->get()->keyBy(fn (SocialAccount $a): string => (string) $a->id);
+        if ($channels->isEmpty()) {
+            return new Collection;
+        }
+        $pubs = AnalyticsPublication::query()->whereIn('social_account_id', $channels->keys()->all())
+            ->whereNull('post_id')->whereNull('post_dismissed_at')
+            ->where('availability', PublicationAvailability::Available->value)
+            ->whereBetween('provider_published_at', [$start, $end])
+            ->get();
+        if ($pubs->isEmpty()) {
+            return new Collection;
+        }
+        $engineRemote = AnalyticsPublication::query()->whereIn('workspace_id', $ids)->whereNotNull('post_id')
+            ->whereIn('remote_id', $pubs->pluck('remote_id')->filter()->unique()->values()->all())->pluck('remote_id')->flip();
+
+        $owners = WorkspaceSettings::query()->whereIn('workspace_id', $channels->pluck('workspace_id')->unique()->all())->pluck('review_owner_user_id', 'workspace_id');
+        $rank = $channels->map(function (SocialAccount $a) use ($owners): int {
+            if ($a->platform !== Platform::LinkedIn) {
+                return 0;
+            }
+            $member = UnipileLinkedInReader::memberFor($a);
+            $owner = $owners->get((string) $a->workspace_id);
+
+            return $member !== null && $owner !== null && (string) $member->user_id === (string) $owner ? 0 : ($member !== null ? 1 : 2);
+        });
+
+        $kept = $pubs->reject(fn (AnalyticsPublication $p): bool => $p->remote_id !== null && $engineRemote->has($p->remote_id))
+            ->sortBy(fn (AnalyticsPublication $p): array => [$rank->get((string) $p->social_account_id, 2), $p->first_seen_at?->getTimestamp() ?? PHP_INT_MAX])
+            ->unique(fn (AnalyticsPublication $p): string => (string) ($p->remote_id ?? $p->id))
+            ->values();
+
+        $metrics = $this->publicationMetrics($kept->pluck('id')->all());
+
+        return $kept->map(function (AnalyticsPublication $p) use ($channels, $metrics): array {
+            $a = $channels->get((string) $p->social_account_id);
+            $m = $metrics[(string) $p->id] ?? ['impressions' => null, 'engagements' => null];
+            $thumb = self::https(is_array($p->preview_metadata) ? ($p->preview_metadata['thumbnail_url'] ?? null) : null);
+
+            return [
+                'id' => 'pub_'.$p->id,
+                'account' => (string) $p->social_account_id,
+                'platform' => $a?->platform?->value ?? ($p->platform?->value ?? 'unknown'),
+                'origin' => 'native',
+                'content' => (string) $p->excerpt,
+                'display_name' => $a?->display_name ?: $a?->username,
+                'published_at' => $p->provider_published_at?->utc()->toIso8601String(),
+                'impressions' => $m['impressions'],
+                'engagements' => $m['engagements'],
+                'platform_url' => self::https($p->permalink),
+                'media' => $thumb === null ? [] : [['url' => $thumb, 'type' => 'image', 'mime' => null, 'width' => null, 'height' => null]],
+            ];
+        })->sortByDesc('published_at')->values();
+    }
+
+    /**
+     * The latest daily snapshot of each publication, keyed by publication id (same reading as metrics()).
+     *
+     * @param  list<string>  $publicationIds
+     * @return array<string, array{impressions: ?int, engagements: ?int}>
+     */
+    private function publicationMetrics(array $publicationIds): array
+    {
+        $out = [];
+        foreach (array_chunk($publicationIds, 500) as $chunk) {
+            $latest = DB::table('analytics_publication_daily_snapshots as d')->whereIn('d.publication_id', $chunk)
+                ->selectRaw('d.publication_id, MAX(d.date) as latest_date')->groupBy('d.publication_id');
+            $rows = DB::table('analytics_publication_daily_snapshots as s')
+                ->joinSub($latest, 'l', fn ($j) => $j->on('l.publication_id', '=', 's.publication_id')->on('s.date', '=', 'l.latest_date'))
+                ->get(['s.publication_id', 's.impressions_count', 's.engagement_count', 's.reactions_count', 's.comments_count', 's.shares_count']);
+            foreach ($rows as $row) {
+                $out[(string) $row->publication_id] = self::reading($row);
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return array{impressions: ?int, engagements: ?int} */
+    private static function reading(object $row): array
+    {
+        $known = array_filter([$row->reactions_count, $row->comments_count, $row->shares_count], fn ($v): bool => $v !== null);
+        $engagements = $row->engagement_count !== null ? (int) $row->engagement_count : ($known === [] ? null : (int) array_sum($known));
+
+        return ['impressions' => $row->impressions_count === null ? null : (int) $row->impressions_count, 'engagements' => $engagements];
     }
 
     /**

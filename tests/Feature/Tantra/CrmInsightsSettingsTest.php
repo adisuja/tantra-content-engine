@@ -11,7 +11,13 @@ use App\Models\Post;
 use App\Models\SocialAccount;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Tantra\Boost\MemberProfile;
+use App\Tantra\Engagement\EngagementChannels;
+use App\Tantra\Provision\TantraWorkspaceLink;
+use App\Tantra\Review\Models\WorkspaceSettings;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 
 // tantra: the Tantra app's Content > Insights and Content > Settings, read only, server to server (docs/crm/engine-patches/p4-c07b).
@@ -65,7 +71,7 @@ it('counts the numbers of the mapped team only', function () {
     Post::factory()->forAccount($this->linkedin)->create(['status' => PostStatus::Failed, 'content' => 'Broke']);
 
     $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk()->assertHeader('Cache-Control', 'no-store, private');
-    expect($r->json('data.totals'))->toBe(['posts' => 4, 'published' => 2, 'scheduled' => 1, 'failed' => 1, 'removed' => 0, 'impressions' => 1500, 'engagements' => 70])
+    expect($r->json('data.totals'))->toBe(['posts' => 4, 'published' => 2, 'native' => 0, 'scheduled' => 1, 'failed' => 1, 'removed' => 0, 'impressions' => 1500, 'engagements' => 70])
         ->and(collect($r->json('data.by_network'))->pluck('platform')->sort()->values()->all())->toBe(['linkedin', 'x'])
         ->and(collect($r->json('data.top'))->pluck('content')->all())->toBe(['A post', 'On X'])
         ->and($r->json('data.updated_at'))->not->toBeNull();
@@ -121,14 +127,73 @@ it('leaves a post the network took down out of the posts and counts it as remove
 });
 
 it('says why a profile\'s numbers cannot be read when its last read failed for good', function () {
-    \Illuminate\Support\Facades\DB::table('analytics_sync_states')->insert([
-        'id' => (string) \Illuminate\Support\Str::uuid(), 'social_account_id' => $this->x->id, 'workspace_id' => $this->team->id, 'network' => 'x',
+    DB::table('analytics_sync_states')->insert([
+        'id' => (string) Str::uuid(), 'social_account_id' => $this->x->id, 'workspace_id' => $this->team->id, 'network' => 'x',
         'identity_key' => 'x-test', 'collector' => 'publication_backfill', 'status' => 'failed', 'last_error_category' => 'plan_required', 'created_at' => now(), 'updated_at' => now(),
     ]);
 
     $profiles = collect(crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk()->json('data.by_profile'));
     expect($profiles->firstWhere('platform', 'x')['blocked'])->toBe('plan_required')
         ->and($profiles->firstWhere('platform', 'linkedin')['blocked'])->toBeNull();
+});
+
+/** A post made on LinkedIn itself, as the Engine discovered it, with one daily reading. */
+function crmInsNative(SocialAccount $account, string $remote, string $text, array $metrics = ['impressions_count' => 200, 'engagement_count' => 9], array $over = []): AnalyticsPublication
+{
+    $publication = AnalyticsPublication::factory()->create(['workspace_id' => $account->workspace_id, 'social_account_id' => $account->id, 'post_id' => null,
+        'platform' => $account->platform, 'network' => $account->platform->network(), 'remote_id' => $remote, 'excerpt' => $text,
+        'permalink' => "https://www.linkedin.com/feed/update/{$remote}", 'provider_published_at' => now()->subDays(4), 'availability' => 'available', ...$over]);
+    AnalyticsPublicationDailySnapshot::factory()->create(['publication_id' => $publication->id, 'date' => today(), ...$metrics]);
+
+    return $publication;
+}
+
+it('counts LinkedIn posts made on LinkedIn itself, with their numbers, per profile', function () {
+    crmInsPost($this, $this->linkedin, ['content' => 'Through the Engine']);
+    crmInsNative($this->linkedin, 'urn:li:share:1', 'Typed on LinkedIn');
+    $page = SocialAccount::factory()->create(['workspace_id' => $this->second->id, 'platform' => Platform::ZernioLinkedInPage, 'status' => Status::Connected, 'display_name' => 'Tantra']);
+    crmInsNative($page, 'urn:li:share:2', 'Company page post', ['impressions_count' => 50, 'engagement_count' => 3]);
+    crmInsNative($this->linkedin, 'urn:li:share:3', 'Too old', over: ['provider_published_at' => now()->subDays(40)]);
+    crmInsNative($this->linkedin, 'urn:li:share:4', 'Taken down', over: ['availability' => 'deleted']);
+    crmInsNative($this->theirs, 'urn:li:share:5', 'Not ours');
+
+    $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk();
+    expect($r->json('data.totals.published'))->toBe(3)
+        ->and($r->json('data.totals.native'))->toBe(2)
+        ->and($r->json('data.totals.impressions'))->toBe(1250)
+        ->and(collect($r->json('data.top'))->pluck('content')->sort()->values()->all())->toBe(['Company page post', 'Through the Engine', 'Typed on LinkedIn'])
+        ->and(collect($r->json('data.top'))->firstWhere('content', 'Typed on LinkedIn')['origin'])->toBe('native');
+    $profiles = collect($r->json('data.by_profile'));
+    expect($profiles->firstWhere('platform', 'linkedin')['posts'])->toBe(2)
+        ->and($profiles->firstWhere('platform', 'linkedin')['native_posts'])->toBe(1)
+        ->and($profiles->firstWhere('platform', 'zernio-linkedin-page')['posts'])->toBe(1);
+});
+
+it('never counts a LinkedIn post twice: once published by the Engine, or copied under a teammate read through the owner', function () {
+    WorkspaceSettings::query()->create(['workspace_id' => $this->team->id, 'review_owner_user_id' => $this->owner->id]);
+    MemberProfile::query()->create(['user_id' => $this->owner->id, 'unipile_account_id' => 'acc_adi', 'linkedin_name' => 'Adi Murali', 'unipile_status' => 'connected']);
+    $this->linkedin->update(['display_name' => 'Adi Murali']);
+    $mate = SocialAccount::factory()->create(['workspace_id' => $this->team->id, 'platform' => Platform::LinkedIn, 'status' => Status::Connected, 'display_name' => 'Scott Mate']);
+    $post = crmInsPost($this, $this->linkedin, ['content' => 'Engine post']);
+    AnalyticsPublication::query()->where('post_id', $post->id)->update(['remote_id' => 'urn:li:share:10', 'social_account_id' => $this->linkedin->id]);
+    crmInsNative($mate, 'urn:li:share:10', 'Engine post copy');
+    crmInsNative($mate, 'urn:li:share:11', 'Owner native, copied', over: ['first_seen_at' => now()->subDays(3)]);
+    crmInsNative($this->linkedin, 'urn:li:share:11', 'Owner native', over: ['first_seen_at' => now()->subDay()]);
+
+    $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk();
+    expect($r->json('data.totals.published'))->toBe(2)
+        ->and($r->json('data.totals.native'))->toBe(1)
+        ->and(collect($r->json('data.top'))->pluck('content')->sort()->values()->all())->toBe(['Engine post', 'Owner native']);
+    expect(collect($r->json('data.by_profile'))->firstWhere('display_name', 'Scott Mate')['posts'])->toBe(0);
+});
+
+it('reports every workspace the env map gives the team, even when provisioning linked one', function () {
+    TantraWorkspaceLink::query()->create(['tantra_workspace_id' => 'ws_team', 'workspace_id' => $this->team->id, 'name' => 'Tantra']);
+    $nayana = SocialAccount::factory()->create(['workspace_id' => $this->second->id, 'platform' => Platform::UnipileLinkedIn, 'status' => Status::Connected, 'platform_user_id' => 'acc_n']);
+    crmInsNative($nayana, 'urn:li:share:20', 'Teammate post');
+
+    expect(EngagementChannels::engineWorkspaces('ws_team'))->toBe([$this->team->id])
+        ->and(crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->json('data.totals.native'))->toBe(1);
 });
 
 it('refuses a days value that is not 7, 30 or 90', function () {

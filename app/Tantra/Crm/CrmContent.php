@@ -38,6 +38,17 @@ final class CrmContent
         return EngagementChannels::engineWorkspaces($crmWorkspace);
     }
 
+    /**
+     * The Engine workspaces a read only report covers for this Tantra team: the mapped one and every workspace of its
+     * teammates (EngagementChannels::reportingWorkspaces).
+     *
+     * @return list<string>
+     */
+    public static function reportingWorkspaceIds(?string $crmWorkspace): array
+    {
+        return EngagementChannels::reportingWorkspaces($crmWorkspace);
+    }
+
     /** The person with this email who belongs to the workspace (its owner or a member), or null. */
     public static function actor(Workspace $workspace, ?string $email): ?User
     {

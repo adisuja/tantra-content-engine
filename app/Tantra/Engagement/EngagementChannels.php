@@ -70,6 +70,23 @@ final class EngagementChannels
         return $linked !== null ? [(string) $linked] : (self::workspaceMap()[$crmWorkspace] ?? []);
     }
 
+    /**
+     * Every Engine workspace whose numbers belong to this Tantra team, for read only reports (Content > Insights): the
+     * provisioned link first, then each workspace the env map gives the team. engineWorkspaces() keeps answering the link
+     * alone, because publishing, tokens and the gateway act in one workspace; a report must still see every teammate's
+     * profile and the company page, which live in workspaces of their own (5 Dec 2026).
+     *
+     * @return list<string>
+     */
+    public static function reportingWorkspaces(?string $crmWorkspace): array
+    {
+        if ($crmWorkspace === null) {
+            return [];
+        }
+
+        return array_values(array_unique([...self::engineWorkspaces($crmWorkspace), ...(self::workspaceMap()[$crmWorkspace] ?? [])]));
+    }
+
     /** @return list<string> Engine platform values for one CRM platform, or every supported one. */
     public static function enginePlatforms(?string $crmPlatform): array
     {

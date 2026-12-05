@@ -69,8 +69,7 @@ class UnipileLinkedInReader
             return (string) $channel->platform_user_id;
         }
 
-        $ownerId = WorkspaceSettings::query()->find($channel->workspace_id)?->review_owner_user_id;
-        $profile = $ownerId ? MemberProfile::query()->find($ownerId) : null;
+        $profile = self::memberFor($channel);
 
         // Reading their own posts' numbers posts nothing, so a match by name is enough here; posting in their
         // name still needs the confirmed match and their consent (Team page).
@@ -79,6 +78,34 @@ class UnipileLinkedInReader
         }
 
         return (string) $profile->unipile_account_id;
+    }
+
+    /**
+     * The person whose Unipile account an OAuth LinkedIn channel is read through: the member whose LinkedIn or Unipile
+     * name is the channel's name (a connected one first). The workspace's review owner only when their names are not
+     * known yet. Before 5 Dec 2026 every OAuth channel was read through the review owner, so a teammate's channel in
+     * the owner's workspace listed the owner's posts as its own; a channel named for someone else is never read that way.
+     */
+    public static function memberFor(SocialAccount $channel): ?MemberProfile
+    {
+        $name = mb_strtolower(trim((string) $channel->display_name));
+        if ($name !== '') {
+            $match = MemberProfile::query()->whereNotNull('unipile_account_id')
+                ->where(fn ($q) => $q->whereRaw('lower(linkedin_name) = ?', [$name])->orWhereRaw('lower(unipile_name) = ?', [$name]))
+                ->get()->sortBy(fn (MemberProfile $p): int => $p->unipile_status === 'connected' ? 0 : 1)->first();
+            if ($match !== null) {
+                return $match;
+            }
+        }
+
+        $ownerId = WorkspaceSettings::query()->find($channel->workspace_id)?->review_owner_user_id;
+        $owner = $ownerId ? MemberProfile::query()->find($ownerId) : null;
+        if ($owner === null) {
+            return null;
+        }
+        $ownerNames = array_values(array_filter([mb_strtolower(trim((string) $owner->linkedin_name)), mb_strtolower(trim((string) $owner->unipile_name))]));
+
+        return $ownerNames === [] || $name === '' || in_array($name, $ownerNames, true) ? $owner : null;
     }
 
     /**
