@@ -292,19 +292,41 @@ class CrmInsightsController extends Controller
             return $member !== null && $owner !== null && (string) $member->user_id === (string) $owner ? 0 : ($member !== null ? 1 : 2);
         });
 
-        $known = array_values(array_filter($handles));
-        $pubs = $pubs->reject(function (AnalyticsPublication $p) use ($handles, $known): bool {
+        $nameOf = fn (string $account): string => mb_strtolower(trim((string) $channels->get($account)?->display_name));
+        // Each known handle and the person (name) whose channel carries it.
+        $owners = [];
+        foreach ($handles as $account => $h) {
+            if ($h !== null && $channels->has((string) $account)) {
+                $owners[$h] = $nameOf((string) $account);
+            }
+        }
+        $person = function (string $account) use ($handles, $nameOf, $owners): string {
+            $name = $nameOf($account);
+            $h = $handles[$account] ?? null;
+
+            // A channel with no known handle belongs to the person whose handle channel has the same name (an old and a new connection).
+            return $h ?? (array_search($name, $owners, true) ?: $name);
+        };
+        $pubs = $pubs->reject(function (AnalyticsPublication $p) use ($handles, $owners, $nameOf): bool {
             $author = UnipileLinkedInReader::publicationAuthor($p);
             if ($author === null) {
                 return false;
             }
-            $own = $handles[(string) $p->social_account_id] ?? null;
+            $account = (string) $p->social_account_id;
+            $own = $handles[$account] ?? null;
 
-            // Someone else's post: the channel's own handle is known and differs, or (own handle unknown) it is another
-            // profile's handle in this report.
-            return $own !== null ? $author !== $own : in_array($author, $known, true);
+            // Someone else's post: the channel's own handle is known and differs, or (own handle unknown) it is the handle of a
+            // different person's channel in this report (6 Dec 2026: a person's second channel is not someone else).
+            return $own !== null ? $author !== $own : (isset($owners[$author]) && $owners[$author] !== $nameOf($account));
         });
-        $person = fn (string $account): string => $handles[$account] ?? mb_strtolower(trim((string) $channels->get($account)?->display_name));
+        // A person with a connected channel is read through it: posts listed only under their old, disconnected connection
+        // (which can no longer be checked) are left out.
+        $live = $channels->filter(fn (SocialAccount $a): bool => $a->status === AccountStatus::Connected)->keys()->map(fn ($k): string => $person((string) $k))->flip();
+        $pubs = $pubs->reject(function (AnalyticsPublication $p) use ($channels, $live, $person): bool {
+            $account = (string) $p->social_account_id;
+
+            return $channels->get($account)?->status !== AccountStatus::Connected && $live->has($person($account));
+        });
 
         $kept = $pubs->reject(fn (AnalyticsPublication $p): bool => $p->remote_id !== null && $engineRemote->has($p->remote_id))
             ->sortBy(fn (AnalyticsPublication $p): array => [$rank->get((string) $p->social_account_id, 2), $p->first_seen_at?->getTimestamp() ?? PHP_INT_MAX])
