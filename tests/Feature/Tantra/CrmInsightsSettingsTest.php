@@ -250,6 +250,20 @@ it('counts only posts the channel\'s own person wrote: a co-authored or tagged p
         ->and($profiles->firstWhere('display_name', 'scott mcarthur')['posts'])->toBe(0);
 });
 
+it('removes stored copies of other people\'s LinkedIn posts once, keeping each person\'s own', function () {
+    $bhaskar = crmInsMate($this, 'Bhaskar Dev', 'acc_b', 'bhaskar-dev');
+    $scott = SocialAccount::factory()->create(['workspace_id' => $this->team->id, 'platform' => Platform::LinkedIn, 'status' => Status::Connected, 'display_name' => 'scott mcarthur']);
+    $own = crmInsNative($bhaskar, 'act-1', 'His own', over: ['permalink' => 'https://www.linkedin.com/posts/bhaskar-dev_his-own-activity-1']);
+    $client = crmInsNative($bhaskar, 'act-2', 'A client wrote this', over: ['permalink' => 'https://www.linkedin.com/posts/greejo-john_client-activity-2']);
+    $copy = crmInsNative($scott, 'act-3', 'Bhaskar post in scott list', over: ['permalink' => 'https://www.linkedin.com/posts/bhaskar-dev_y-activity-3']);
+    $unknown = crmInsNative($scott, 'act-4', 'No handle in the link');
+
+    (require base_path('database/migrations/tantra/2026_12_06_100000_tantra_drop_other_authors_linkedin_publications.php'))->up();
+
+    expect(AnalyticsPublication::query()->whereKey([$own->id, $unknown->id])->count())->toBe(2)
+        ->and(AnalyticsPublication::query()->whereKey([$client->id, $copy->id])->count())->toBe(0);
+});
+
 it('counts a post once when one person has two channels (an old and a new connection) listing it', function () {
     $old = SocialAccount::factory()->create(['workspace_id' => $this->second->id, 'platform' => Platform::UnipileLinkedIn, 'status' => Status::Disconnected, 'platform_user_id' => 'acc_t_old', 'display_name' => 'Timmy Joy']);
     $new = SocialAccount::factory()->create(['workspace_id' => $this->second->id, 'platform' => Platform::UnipileLinkedIn, 'status' => Status::Connected, 'platform_user_id' => 'acc_t_new', 'display_name' => 'Timmy Joy']);

@@ -14,7 +14,6 @@ use App\Models\AnalyticsPublication;
 use App\Models\Post;
 use App\Models\SocialAccount;
 use App\Tantra\Analytics\Collectors\UnipileLinkedInReader;
-use App\Tantra\Boost\MemberProfile;
 use App\Tantra\Crm\CrmContent;
 use App\Tantra\Engagement\EngagementChannels;
 use App\Tantra\Review\Models\WorkspaceSettings;
@@ -91,7 +90,7 @@ class CrmInsightsController extends Controller
         // Only the team's profiles (6 Dec 2026): someone outside the team account (another Tantra user's LinkedIn) is never
         // counted, even when their workspace is one the report reads.
         $accounts = SocialAccount::query()->whereIn('workspace_id', $ids)->orderBy('created_at')->limit(200)->get();
-        $handles = $accounts->mapWithKeys(fn (SocialAccount $a): array => [(string) $a->id => self::handleOf($a)]);
+        $handles = $accounts->mapWithKeys(fn (SocialAccount $a): array => [(string) $a->id => UnipileLinkedInReader::channelHandle($a)]);
         $accounts = $accounts->filter(fn (SocialAccount $a): bool => self::onTeam($a, $handles->get((string) $a->id), $team, $home))->values();
         $allowed = $accounts->pluck('id')->map(fn ($id): string => (string) $id)->all();
         $teamPosts = fn ($q) => $q->where(fn ($w) => $w->whereNull('social_account_id')->orWhereIn('social_account_id', $allowed));
@@ -295,7 +294,7 @@ class CrmInsightsController extends Controller
 
         $known = array_values(array_filter($handles));
         $pubs = $pubs->reject(function (AnalyticsPublication $p) use ($handles, $known): bool {
-            $author = self::authorOf($p);
+            $author = UnipileLinkedInReader::publicationAuthor($p);
             if ($author === null) {
                 return false;
             }
@@ -374,28 +373,6 @@ class CrmInsightsController extends Controller
         }
 
         return $handle !== null && in_array($handle, $team, true);
-    }
-
-    /** A LinkedIn profile's own handle, from the team profile its Unipile account or name matches; null when unknown. */
-    private static function handleOf(SocialAccount $a): ?string
-    {
-        $profile = match ($a->platform) {
-            Platform::UnipileLinkedIn => blank($a->platform_user_id) ? null : MemberProfile::query()->where('unipile_account_id', $a->platform_user_id)->first(),
-            Platform::LinkedIn => UnipileLinkedInReader::memberFor($a),
-            default => null,
-        };
-        $handle = $profile?->linkedin_public_identifier;
-
-        return is_string($handle) && $handle !== '' ? mb_strtolower($handle) : null;
-    }
-
-    /** Who wrote a discovered publication: the author stored at discovery, else the handle in its link. */
-    private static function authorOf(AnalyticsPublication $p): ?string
-    {
-        $meta = is_array($p->provider_metadata) ? $p->provider_metadata : [];
-        $author = $meta['author'] ?? null;
-
-        return is_string($author) && $author !== '' ? mb_strtolower($author) : UnipileLinkedInReader::handleInLink($p->permalink);
     }
 
     /** The first 60 characters of a post, lower case with spaces folded, to tell a copy of the same post. */

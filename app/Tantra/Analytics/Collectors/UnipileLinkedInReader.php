@@ -7,6 +7,7 @@ namespace App\Tantra\Analytics\Collectors;
 use App\Enums\SocialAccount\Platform;
 use App\Exceptions\Analytics\AnalyticsCollectionException;
 use App\Exceptions\PlatformUnavailableException;
+use App\Models\AnalyticsPublication;
 use App\Models\Post;
 use App\Models\SocialAccount;
 use App\Support\Analytics\RetryAfter;
@@ -298,6 +299,28 @@ class UnipileLinkedInReader
         }
 
         return self::handleInLink(is_string($item['share_url'] ?? null) ? $item['share_url'] : null);
+    }
+
+    /** A LinkedIn channel's own handle, from the team profile its Unipile account or name matches; null when unknown. */
+    public static function channelHandle(SocialAccount $channel): ?string
+    {
+        $profile = match ($channel->platform) {
+            Platform::UnipileLinkedIn => blank($channel->platform_user_id) ? null : MemberProfile::query()->where('unipile_account_id', $channel->platform_user_id)->first(),
+            Platform::LinkedIn => self::memberFor($channel),
+            default => null,
+        };
+        $handle = $profile?->linkedin_public_identifier;
+
+        return is_string($handle) && $handle !== '' ? mb_strtolower($handle) : null;
+    }
+
+    /** Who wrote a discovered publication: the author stored at discovery, else the handle in its link. */
+    public static function publicationAuthor(AnalyticsPublication $publication): ?string
+    {
+        $meta = is_array($publication->provider_metadata) ? $publication->provider_metadata : [];
+        $author = $meta['author'] ?? null;
+
+        return is_string($author) && $author !== '' ? mb_strtolower($author) : self::handleInLink($publication->permalink);
     }
 
     /** The author's handle in a LinkedIn post link (linkedin.com/posts/<handle>_<slug>-activity-...), or null. */
