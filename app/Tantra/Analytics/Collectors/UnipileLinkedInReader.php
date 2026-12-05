@@ -305,13 +305,24 @@ class UnipileLinkedInReader
     public static function channelHandle(SocialAccount $channel): ?string
     {
         $profile = match ($channel->platform) {
-            Platform::UnipileLinkedIn => blank($channel->platform_user_id) ? null : MemberProfile::query()->where('unipile_account_id', $channel->platform_user_id)->first(),
+            // A Unipile channel's own account first; a reconnected account the team profile does not point at yet is matched by name.
+            Platform::UnipileLinkedIn => (blank($channel->platform_user_id) ? null : MemberProfile::query()->where('unipile_account_id', $channel->platform_user_id)->whereNotNull('linkedin_public_identifier')->first())
+                ?? self::profileNamed((string) $channel->display_name),
             Platform::LinkedIn => self::memberFor($channel),
             default => null,
         };
         $handle = $profile?->linkedin_public_identifier;
 
         return is_string($handle) && $handle !== '' ? mb_strtolower($handle) : null;
+    }
+
+    /** The team profile with a known handle whose LinkedIn or Unipile name is this name, or null. */
+    private static function profileNamed(string $name): ?MemberProfile
+    {
+        $name = mb_strtolower(trim($name));
+
+        return $name === '' ? null : MemberProfile::query()->whereNotNull('linkedin_public_identifier')
+            ->where(fn ($q) => $q->whereRaw('lower(linkedin_name) = ?', [$name])->orWhereRaw('lower(unipile_name) = ?', [$name]))->first();
     }
 
     /** Who wrote a discovered publication: the author stored at discovery, else the handle in its link. */

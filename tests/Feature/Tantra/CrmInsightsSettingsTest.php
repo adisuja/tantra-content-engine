@@ -282,9 +282,11 @@ it('reads a person through their live connection: their new channel\'s own posts
     crmInsNative($new, 'act-n1', 'His own on the new one', over: ['permalink' => 'https://www.linkedin.com/posts/timmy-joy_new-activity-2']);
     crmInsNative($new, 'act-n2', 'Second own', over: ['permalink' => 'https://www.linkedin.com/posts/timmy-joy_new2-activity-3']);
 
-    $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30])->assertOk();
+    TantraWorkspaceLink::query()->create(['tantra_workspace_id' => 'ws_team', 'workspace_id' => $this->team->id, 'name' => 'Tantra']);
+    $r = crmIns($this, 'insights', ['workspace' => 'ws_team', 'days' => 30, 'team' => ['timmy-joy']])->assertOk();
     expect($r->json('data.totals.native'))->toBe(2)
-        ->and(collect($r->json('data.top'))->pluck('content')->sort()->values()->all())->toBe(['His own on the new one', 'Second own']);
+        ->and(collect($r->json('data.top'))->pluck('content')->sort()->values()->all())->toBe(['His own on the new one', 'Second own'])
+        ->and(collect($r->json('data.by_profile'))->where('display_name', 'Timmy Joy')->pluck('posts')->sort()->values()->all())->toBe([0, 2]);
 });
 
 it('does not show a LinkedIn channel as connected when its numbers cannot be read, though it can still publish', function () {
