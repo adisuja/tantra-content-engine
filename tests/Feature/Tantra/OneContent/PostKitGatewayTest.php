@@ -56,7 +56,7 @@ beforeEach(function () {
     MemberProfile::query()->create(['user_id' => $this->nelbin->id, 'unipile_account_id' => 'acc_nelbin', 'unipile_confirmed_at' => now(), 'boost_consent_at' => now()]);
 
     ImportBatch::execute($this->owner, ['engine_batch_id' => '31', 'posts' => [[
-        'engine_post_id' => 'KIT1', 'profile' => 'adi', 'platform' => 'linkedin', 'date' => '2026-12-01', 'time' => '08:30',
+        'engine_post_id' => 'KIT1', 'profile' => 'adi', 'platform' => 'linkedin', 'date' => now()->addDays(7)->toDateString(), 'time' => '08:30',
         'tz' => 'UTC', 'text' => 'The post.', 'first_comment' => 'Link in here.',
         'engagement_comments' => [
             ['by' => 'nelbin', 'text' => 'Nelbin comment.', 'reply_to' => null],

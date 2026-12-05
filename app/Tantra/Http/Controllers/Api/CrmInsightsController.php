@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tantra\Http\Controllers\Api;
 
+use App\Dto\MediaItem;
 use App\Enums\Post\Status as PostStatus;
 use App\Enums\SocialAccount\Status as AccountStatus;
 use App\Http\Controllers\Controller;
@@ -78,6 +79,19 @@ class CrmInsightsController extends Controller
                 'impressions' => $m['impressions'],
                 'engagements' => $m['engagements'],
                 'platform_url' => self::https($post->platform_url),
+                // The post's images, videos or PDF, so the CRM can preview the post as it went out (5 Dec 2026).
+                'media' => $post->media_items
+                    ->filter(fn (MediaItem $i): bool => $i->isImage() || $i->isVideo() || $i->isDocument())
+                    ->take(4)
+                    ->map(fn (MediaItem $i): array => [
+                        'url' => self::https($i->url),
+                        'type' => $i->isVideo() ? 'video' : ($i->isImage() ? 'image' : 'document'),
+                        'mime' => $i->mime_type,
+                        'width' => $i->width(),
+                        'height' => $i->height(),
+                    ])
+                    ->filter(fn (array $m): bool => $m['url'] !== null)
+                    ->values()->all(),
             ];
         });
 

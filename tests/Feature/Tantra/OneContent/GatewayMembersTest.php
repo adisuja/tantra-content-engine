@@ -39,7 +39,7 @@ beforeEach(function () {
     $this->member = workspaceMember($this->ws, 'member', ['clerk_user_id' => M2_MEMBER]);
 
     ImportBatch::execute($this->owner, ['engine_batch_id' => '41', 'posts' => [[
-        'engine_post_id' => 'M2P1', 'profile' => 'adi', 'platform' => 'linkedin', 'date' => '2026-12-01', 'time' => '08:30',
+        'engine_post_id' => 'M2P1', 'profile' => 'adi', 'platform' => 'linkedin', 'date' => now()->addDays(7)->toDateString(), 'time' => '08:30',
         'tz' => 'UTC', 'text' => 'The post.', 'first_comment' => 'Link in here.',
     ]]]);
     $this->item = ReviewItem::query()->where('engine_post_id', 'M2P1')->sole();
