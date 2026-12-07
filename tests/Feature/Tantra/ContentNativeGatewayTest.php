@@ -183,6 +183,26 @@ describe('review', function () {
             ->and($other->payload['text'])->toBe('Edited by a teammate.');
     });
 
+    it('shows a teammate who is not the account owner every workspace\'s posts on the gateway (open access)', function () {
+        $owner = User::factory()->create(['account_id' => $this->user->account_id, 'name' => 'Account Owner']);
+        $this->user->account->forceFill(['owner_id' => $owner->id])->save();
+        $team = Workspace::factory()->create(['account_id' => $this->user->account_id, 'user_id' => $owner->id]);
+        $team->members()->attach($owner->id, membershipPivot('admin'));
+        WorkspaceSettings::query()->create(['workspace_id' => $team->id, 'brand_profile_key' => 'other', 'review_owner_user_id' => $owner->id]);
+        ImportBatch::execute($owner, ['engine_batch_id' => 'b4', 'posts' => [['engine_post_id' => 'O1', 'profile' => 'other', 'platform' => 'linkedin', 'text' => 'In a workspace I am not a member of.']]]);
+        $other = ReviewItem::query()->where('engine_post_id', 'O1')->sole();
+        expect($this->user->refresh()->workspaces()->pluck('workspaces.id')->all())->not->toContain($team->id);
+
+        $data = nativeGatewayCall($this, 'GET', '/api/gateway/tantra/review')->assertOk()->json('data');
+
+        expect($data['counts']['waiting'])->toBe(2)
+            ->and(collect($data['items'])->pluck('ref')->all())->toContain($other->id, $this->item->id);
+        nativeGatewayCall($this, 'PUT', "/api/gateway/tantra/review/{$other->id}", ['text' => 'Edited across workspaces.'])->assertOk();
+        nativeGatewayCall($this, 'POST', "/api/gateway/tantra/review/{$other->id}/reject")->assertOk();
+        expect($other->refresh()->payload['text'])->toBe('Edited across workspaces.')
+            ->and($other->review_status)->toBe(ReviewStatus::Rejected);
+    });
+
     it('answers 404 for a post the person cannot see', function () {
         nativeGatewayCall($this, 'POST', '/api/gateway/tantra/review/00000000-0000-4000-8000-000000000000/reject')->assertNotFound();
     });
