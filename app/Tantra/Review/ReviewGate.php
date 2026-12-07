@@ -58,8 +58,9 @@ final class ReviewGate
 
     public static function canView(User $user, ReviewItem $item): bool
     {
+        // Open access: on a CRM call every member of the account sees every workspace's posts (visibleWorkspaceIds).
         return $user->account_id === $item->account_id
-            && ($user->can('view', $item->workspace) || self::isAccountOwner($user, $item));
+            && ($user->can('view', $item->workspace) || self::isAccountOwner($user, $item) || self::crmCaller());
     }
 
     /** Context key set for a request the Tantra CRM made (the signed gateway or the CRM key routes). */

@@ -157,12 +157,18 @@ class ReviewPageController extends Controller
         ];
     }
 
-    /** @return Collection<int, string> */
+    /**
+     * The workspaces whose posts the person sees. The account owner sees every workspace, so does any teammate calling
+     * through the Tantra CRM (open access: every member sees every teammate's posts in Review; the CRM applies the
+     * team's approver rule). The engine's own web UI keeps the membership rule.
+     *
+     * @return Collection<int, string>
+     */
     public static function visibleWorkspaceIds(User $user): Collection
     {
         $isOwner = $user->account?->owner_id === $user->id;
 
-        return $isOwner
+        return $isOwner || ReviewGate::crmCaller()
             ? Workspace::query()->where('account_id', $user->account_id)->pluck('id')
             : $user->workspaces()->pluck('workspaces.id');
     }
