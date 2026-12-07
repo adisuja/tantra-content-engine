@@ -621,6 +621,23 @@ class SocialAccount extends Model
         return $query->where('status', Status::Connected);
     }
 
+    /**
+     * tantra: channels whose numbers are read: the connected ones, plus a team LinkedIn channel whose Unipile session
+     * dropped (its posts are read through a teammate's session, 7 Dec 2026) while no connected LinkedIn channel of the
+     * same name exists. Publishing still takes connected() only.
+     */
+    public function scopeReadableForAnalytics(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q): Builder => $q->where('status', Status::Connected)
+            ->orWhere(fn (Builder $dropped): Builder => $dropped
+                ->where('platform', SocialPlatform::UnipileLinkedIn)
+                ->where('status', Status::Disconnected)
+                ->whereNotExists(fn ($live) => $live->selectRaw('1')->from('social_accounts as live')
+                    ->whereIn('live.platform', [SocialPlatform::LinkedIn->value, SocialPlatform::UnipileLinkedIn->value])
+                    ->where('live.status', Status::Connected->value)
+                    ->whereRaw('lower(live.display_name) = lower(social_accounts.display_name)'))));
+    }
+
     public function scopeIncludedInAnalytics(Builder $query): Builder
     {
         return $query->whereIn('platform', SocialPlatform::analyticsValues());

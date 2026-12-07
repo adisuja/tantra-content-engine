@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tantra\Analytics\Collectors;
 
 use App\Enums\SocialAccount\Platform;
+use App\Enums\SocialAccount\Status;
 use App\Exceptions\Analytics\AnalyticsCollectionException;
 use App\Exceptions\PlatformUnavailableException;
 use App\Models\AnalyticsPublication;
@@ -51,8 +52,17 @@ class UnipileLinkedInReader
 
     public function __construct(private readonly UnipileClient $unipile) {}
 
+    /** Separates the reading session, the member read and their handle in a read through a teammate's session. */
+    public const string VIA = '~';
+
     /**
-     * The Unipile account a channel is read through.
+     * The read a channel's posts and numbers come from (7 Dec 2026), as a key the rest of the reader takes:
+     *  1. the channel's own Unipile session while Unipile lists it as running;
+     *  2. else another running session of the same person (a reconnect the channel does not point at yet: Nayana's new
+     *     session, Nelbin's next to his publish-only OAuth channel), which still sees impressions;
+     *  3. else the member's posts through a running teammate's session (`<session>~<member id>~<handle>`): reactions,
+     *     comments and reposts, no impressions, so a dropped session or a publish-only OAuth grant no longer hides them.
+     * Only sessions that back one of our connected Unipile channels read for others, never an outreach-only account.
      *
      * @throws AnalyticsCollectionException
      */
@@ -62,23 +72,183 @@ class UnipileLinkedInReader
             throw new AnalyticsCollectionException('permission', 'Unipile is not set up on the server, so LinkedIn numbers cannot be read.');
         }
 
-        if ($channel->platform === Platform::UnipileLinkedIn) {
-            if (blank($channel->platform_user_id)) {
-                throw new AnalyticsCollectionException('permission', 'This LinkedIn channel has no Unipile account.');
+        $member = $channel->platform === Platform::UnipileLinkedIn ? null : self::memberFor($channel);
+        $own = $channel->platform === Platform::UnipileLinkedIn
+            ? (blank($channel->platform_user_id) ? null : (string) $channel->platform_user_id)
+            : (blank($member?->unipile_account_id) ? null : (string) $member->unipile_account_id);
+
+        // A session we know is up is read as before, with no account list read.
+        $upOnOurSide = $channel->platform === Platform::UnipileLinkedIn
+            ? $channel->status === Status::Connected
+            : in_array($member?->unipile_status, ['connected', null], true);
+        if ($own !== null && $upOnOurSide) {
+            return $own;
+        }
+
+        $live = $this->liveSessions();
+        if ($live === null) {
+            // The account list could not be read: keep the old behaviour rather than guess.
+            if ($own === null) {
+                throw new AnalyticsCollectionException('permission', 'no Unipile account matched for this LinkedIn profile');
             }
 
-            return (string) $channel->platform_user_id;
+            return $own;
         }
 
-        $profile = self::memberFor($channel);
-
-        // Reading their own posts' numbers posts nothing, so a match by name is enough here; posting in their
-        // name still needs the confirmed match and their consent (Team page).
-        if (blank($profile?->unipile_account_id)) {
-            throw new AnalyticsCollectionException('permission', 'no Unipile account matched for this LinkedIn profile');
+        if ($own !== null && isset($live[$own])) {
+            return $own;
         }
 
-        return (string) $profile->unipile_account_id;
+        $name = mb_strtolower(trim((string) $channel->display_name));
+        foreach ($live as $id => $sessionName) {
+            if ($name !== '' && $sessionName === $name) {
+                return $id;
+            }
+        }
+
+        $handle = self::channelHandle($channel) ?? $this->handleFromOwnPost($channel, $live);
+        $team = $this->teamSessions($live);
+        foreach ($team as $via) {
+            $member = $this->memberId($via, $handle);
+            if ($member !== null) {
+                return $via.self::VIA.$member.self::VIA.$handle;
+            }
+        }
+
+        throw new AnalyticsCollectionException('permission', $own === null
+            ? 'no Unipile account matched for this LinkedIn profile'
+            : 'This LinkedIn session is disconnected and no teammate session can read its posts.');
+    }
+
+    /** The Unipile session a read key uses. */
+    public static function session(string $key): string
+    {
+        return explode(self::VIA, $key)[0];
+    }
+
+    /** @return array{0: string, 1: string, 2: string}|null session, member id and handle of a read through a teammate */
+    public static function through(string $key): ?array
+    {
+        $parts = explode(self::VIA, $key);
+
+        return count($parts) === 3 ? [$parts[0], $parts[1], $parts[2]] : null;
+    }
+
+    /**
+     * Running LinkedIn sessions by id => lower-cased name, cached 10 minutes; null when Unipile's list cannot be read.
+     *
+     * @return array<string, string>|null
+     */
+    public function liveSessions(): ?array
+    {
+        $cached = Cache::get('tantra:insights:unipile-live');
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        try {
+            $list = $this->unipile->allAccounts();
+        } catch (Throwable) {
+            return null;
+        }
+
+        if ($list['items'] === []) {
+            return null; // an empty list says nothing about which sessions run
+        }
+
+        $live = [];
+        foreach ($list['items'] as $account) {
+            $type = strtolower((string) ($account['type'] ?? $account['provider'] ?? ''));
+            if ($type === 'linkedin' && is_string($account['id'] ?? null) && UnipileClient::statusOf($account) === 'connected') {
+                $live[$account['id']] = mb_strtolower(trim((string) ($account['name'] ?? '')));
+            }
+        }
+        Cache::put('tantra:insights:unipile-live', $live, now()->addMinutes(10));
+
+        return $live;
+    }
+
+    /**
+     * Running sessions that back one of our connected Unipile LinkedIn channels, the most used first.
+     *
+     * @param  array<string, string>  $live
+     * @return list<string>
+     */
+    private function teamSessions(array $live): array
+    {
+        return SocialAccount::query()
+            ->where('platform', Platform::UnipileLinkedIn)
+            ->connected()
+            ->whereIn('platform_user_id', array_keys($live))
+            ->orderByDesc('last_used_at')
+            ->pluck('platform_user_id')
+            ->unique()->values()->all();
+    }
+
+    /** A member's LinkedIn id (what users/{id}/posts takes) from their handle, read through a session and remembered. */
+    private function memberId(string $via, ?string $handle): ?string
+    {
+        if ($handle === null || $handle === '') {
+            return null;
+        }
+        $key = "tantra:insights:unipile-member:{$handle}";
+        $known = Cache::get($key);
+        if (is_string($known) && $known !== '') {
+            return $known;
+        }
+
+        try {
+            $profile = $this->unipile->userProfile($via, $handle);
+        } catch (Throwable) {
+            return null;
+        }
+        $id = $profile['provider_id'] ?? $profile['id'] ?? null;
+        if (! is_string($id) || $id === '') {
+            return null;
+        }
+        Cache::forever($key, $id);
+
+        return $id;
+    }
+
+    /**
+     * The handle of a channel no team profile names (an OAuth channel such as scott's): the author of the latest post
+     * the Engine published there, read through a running team session, remembered per channel.
+     *
+     * @param  array<string, string>  $live
+     */
+    private function handleFromOwnPost(SocialAccount $channel, array $live): ?string
+    {
+        $key = "tantra:insights:channel-handle:{$channel->id}";
+        $known = Cache::get($key);
+        if (is_string($known)) {
+            return $known === '' ? null : $known;
+        }
+
+        $via = $this->teamSessions($live)[0] ?? null;
+        if ($via === null) {
+            return null;
+        }
+
+        $posts = Post::query()->where('social_account_id', $channel->id)->whereNotNull('platform_post_id')
+            ->latest('published_at')->limit(3)->get(['id', 'platform', 'platform_post_id', 'platform_url', 'published_at', 'meta']);
+        foreach ($posts as $post) {
+            $ref = Boost::nativeRef($post) ?? (string) $post->platform_post_id;
+            try {
+                $item = $this->unipile->postDetails($via, $ref);
+            } catch (Throwable) {
+                continue;
+            }
+            $handle = is_array($item) ? self::authorHandle($item) : null;
+            if ($handle !== null) {
+                Cache::put($key, $handle, now()->addDays(7));
+
+                return $handle;
+            }
+        }
+        Cache::put($key, '', now()->addHours(6));
+
+        return null;
     }
 
     /**
@@ -117,6 +287,28 @@ class UnipileLinkedInReader
      */
     public function followers(string $accountId): int
     {
+        if (($through = self::through($accountId)) !== null) {
+            $key = "tantra:insights:unipile-member-profile:{$through[1]}";
+            $profile = Cache::get($key);
+            if (! is_array($profile)) {
+                try {
+                    $profile = $this->unipile->userProfile($through[0], $through[1]);
+                } catch (Throwable $e) {
+                    throw self::unreachable('Unipile', $e);
+                }
+                if ($profile === null) {
+                    throw AnalyticsCollectionException::malformed('LinkedIn profile read through a teammate failed');
+                }
+                Cache::put($key, $profile, now()->addHours(self::PROFILE_TTL_HOURS));
+            }
+            $count = $profile['followers_count'] ?? $profile['follower_count'] ?? null;
+            if (! is_numeric($count)) {
+                throw AnalyticsCollectionException::malformed('missing follower metric');
+            }
+
+            return (int) $count;
+        }
+
         $synced = MemberProfile::query()
             ->where('unipile_account_id', $accountId)
             ->whereNotNull('linkedin_followers')
@@ -171,7 +363,10 @@ class UnipileLinkedInReader
         }
 
         try {
-            $response = $this->unipile->ownPosts($accountId, self::PAGE_SIZE, $cursor);
+            $through = self::through($accountId);
+            $response = $through === null
+                ? $this->unipile->ownPosts($accountId, self::PAGE_SIZE, $cursor)
+                : $this->unipile->userPosts($through[0], $through[1], self::PAGE_SIZE, $cursor);
         } catch (Throwable $e) {
             throw self::unreachable('Unipile', $e);
         }
@@ -262,6 +457,9 @@ class UnipileLinkedInReader
      */
     public function ownHandle(string $accountId): ?string
     {
+        if (($through = self::through($accountId)) !== null) {
+            return mb_strtolower($through[2]);
+        }
         $known = MemberProfile::query()->where('unipile_account_id', $accountId)->whereNotNull('linkedin_public_identifier')->value('linkedin_public_identifier');
         if (is_string($known) && $known !== '') {
             return mb_strtolower($known);
@@ -499,7 +697,7 @@ class UnipileLinkedInReader
         }
 
         try {
-            $id = $this->unipile->postId($accountId, $urn);
+            $id = $this->unipile->postId(self::session($accountId), $urn);
         } catch (Throwable) {
             return null;
         }

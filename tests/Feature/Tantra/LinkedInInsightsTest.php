@@ -227,7 +227,7 @@ it('says no Unipile account is matched for an OAuth LinkedIn profile without one
         ->toThrow(AnalyticsCollectionException::class, 'no Unipile account matched for this LinkedIn profile');
     expect(fn () => app(UnipileLinkedInPublicationCollector::class)->page($channel, null, CarbonImmutable::parse('2025-11-25')))
         ->toThrow(AnalyticsCollectionException::class, 'no Unipile account matched for this LinkedIn profile');
-    Http::assertNothingSent();
+    Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), '/posts') || str_contains($r->url(), '/users/'));
 });
 
 it('reads a teammate\'s OAuth LinkedIn through their own matched account, never the review owner\'s', function () {
@@ -243,7 +243,7 @@ it('reads a teammate\'s OAuth LinkedIn through their own matched account, never 
     expect($reader->accountFor($own))->toBe('acc_adi')
         ->and($reader->accountFor($ben))->toBe('acc_ben_own')
         ->and(fn () => $reader->accountFor($stranger))->toThrow(AnalyticsCollectionException::class, 'no Unipile account matched for this LinkedIn profile');
-    Http::assertNothingSent();
+    Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), '/posts') || str_contains($r->url(), '/users/'));
 });
 
 it('never reads a missing Unipile account as a deleted post', function () {
@@ -361,4 +361,67 @@ it('reads a Unipile channel\'s post through its own account in the twice daily p
         ->and($snapshot->impressions)->toBe(900)
         ->and($snapshot->reactions)->toBe(36)
         ->and($snapshot->comments)->toBe(10);
+});
+
+/** Unipile's account list: Ben's and Nayana's new sessions running, Bharath's dropped. */
+function liveAccounts(): array
+{
+    return ['data' => [
+        ['id' => 'acc_ben', 'type' => 'LINKEDIN', 'name' => 'Ben Basil Tomy', 'sources' => [['status' => 'OK']]],
+        ['id' => 'acc_nayana_new', 'type' => 'LINKEDIN', 'name' => 'Nayana B. Sen', 'sources' => [['status' => 'OK']]],
+        ['id' => 'acc_bharath', 'type' => 'LINKEDIN', 'name' => 'Bharath Krishna Pai', 'sources' => [['status' => 'CREDENTIALS']]],
+    ]];
+}
+
+it('reads a channel whose session was replaced through the same person\'s new running session', function () {
+    $nayana = SocialAccount::factory()->create([
+        'workspace_id' => $this->benWs->id, 'platform' => Platform::UnipileLinkedIn, 'platform_user_id' => 'acc_nayana_old',
+        'display_name' => 'Nayana B. Sen', 'access_token' => 'unipile-managed', 'status' => 'disconnected',
+    ]);
+    Http::fake(['unipile.test/v2/accounts*' => Http::response(liveAccounts())]);
+
+    expect(app(UnipileLinkedInReader::class)->accountFor($nayana))->toBe('acc_nayana_new');
+});
+
+it('reads a dropped session\'s posts through a teammate\'s running session, without impressions', function () {
+    MemberProfile::query()->create(['user_id' => $this->adi->id, 'unipile_account_id' => 'acc_bharath', 'linkedin_name' => 'Bharath Krishna Pai', 'linkedin_public_identifier' => 'bkp31415']);
+    $bharath = SocialAccount::factory()->create([
+        'workspace_id' => $this->adiWs->id, 'platform' => Platform::UnipileLinkedIn, 'platform_user_id' => 'acc_bharath',
+        'display_name' => 'Bharath Krishna Pai', 'access_token' => 'unipile-managed', 'status' => 'disconnected',
+    ]);
+    Http::fake([
+        'unipile.test/v2/accounts*' => Http::response(liveAccounts()),
+        'unipile.test/v2/acc_ben/users/bkp31415' => Http::response(['object' => 'UserProfile', 'id' => 'ACoAABharath', 'public_identifier' => 'bkp31415']),
+        'unipile.test/v2/acc_ben/users/ACoAABharath/posts*' => Http::response(['data' => [
+            ['id' => 'b1', 'share_url' => 'https://www.linkedin.com/posts/bkp31415_ai-activity-7500000000000000001-x', 'created_at' => '2026-11-24T05:00:00.000Z',
+                'text' => 'Goodbye marketing agencies.', 'is_repost' => false, 'author' => ['public_identifier' => 'bkp31415'],
+                'reactions_counter' => [['reaction' => 'like', 'count' => 122]], 'comments_counter' => 143, 'reposts_counter' => 3],
+            ['id' => 'b2', 'share_url' => 'https://www.linkedin.com/posts/someone-else_x-activity-7500000000000000002-y', 'created_at' => '2026-11-23T05:00:00.000Z',
+                'text' => 'Tagged in it.', 'is_repost' => false, 'author' => ['public_identifier' => 'someone-else']],
+        ]]),
+    ]);
+
+    $reader = app(UnipileLinkedInReader::class);
+    expect($reader->accountFor($bharath))->toBe('acc_ben~ACoAABharath~bkp31415');
+
+    $page = app(UnipileLinkedInPublicationCollector::class)->page($bharath, null, CarbonImmutable::parse('2025-11-25'));
+    expect($page->publications)->toHaveCount(1)
+        ->and($page->publications[0]->providerMetadata['author'])->toBe('bkp31415')
+        ->and($page->publications[0]->providerMetadata['impressions'])->toBeNull()
+        ->and($page->publications[0]->providerMetadata['reactions'])->toBe(122)
+        ->and($page->publications[0]->providerMetadata['comments'])->toBe(143);
+});
+
+it('syncs a dropped team LinkedIn channel, but not one whose person has a connected channel', function () {
+    $dropped = SocialAccount::factory()->create([
+        'workspace_id' => $this->adiWs->id, 'platform' => Platform::UnipileLinkedIn, 'platform_user_id' => 'acc_bhaskar',
+        'display_name' => 'Bhaskar Dev', 'access_token' => 'unipile-managed', 'status' => 'disconnected',
+    ]);
+    $old = SocialAccount::factory()->create([
+        'workspace_id' => $this->adiWs->id, 'platform' => Platform::UnipileLinkedIn, 'platform_user_id' => 'acc_ben_old',
+        'display_name' => $this->unipileChannel->display_name, 'access_token' => 'unipile-managed', 'status' => 'disconnected',
+    ]);
+    $ids = SocialAccount::query()->readableForAnalytics()->pluck('id')->all();
+
+    expect($ids)->toContain($dropped->id)->toContain($this->unipileChannel->id)->not->toContain($old->id);
 });
