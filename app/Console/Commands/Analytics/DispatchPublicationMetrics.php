@@ -25,7 +25,7 @@ class DispatchPublicationMetrics extends Command
         $now = CarbonImmutable::now('UTC');
 
         SocialAccount::query()
-            ->connected()
+            ->readableForAnalytics()
             ->includedInAnalytics()
             ->with('workspace.account.subscriptions')
             ->lazyById(100)

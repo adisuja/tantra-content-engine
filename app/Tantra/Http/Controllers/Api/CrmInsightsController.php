@@ -189,6 +189,11 @@ class CrmInsightsController extends Controller
         return $accounts->map(function (SocialAccount $a) use ($byAccount, $blocked): array {
             $group = $byAccount->get((string) $a->id, new Collection);
             $why = $blocked->get((string) $a->id);
+            $impressions = self::sum($group->pluck('impressions'));
+            $engagements = self::sum($group->pluck('engagements'));
+            // What its numbers are read as (7 Dec 2026): full with impressions (its own session), engagement when only reactions,
+            // comments and reposts come back (read through a teammate's session), none when nothing is read.
+            $read = $impressions !== null ? 'full' : ($engagements !== null ? 'engagement' : 'none');
 
             return [
                 'platform' => $a->platform?->value ?? 'unknown',
@@ -197,12 +202,13 @@ class CrmInsightsController extends Controller
                 'avatar' => self::https($a->avatar_url),
                 // Connected means its numbers can be read too (6 Dec 2026): an OAuth LinkedIn channel can publish, but with no
                 // Unipile account behind it (permission) nothing about its posts can be read, so it is not shown as connected.
-                'connected' => $a->status === AccountStatus::Connected && $why !== 'permission',
+                'connected' => $why !== 'permission' && ($a->status === AccountStatus::Connected || $read !== 'none'),
                 'can_publish' => $a->status === AccountStatus::Connected,
                 'posts' => $group->count(),
                 'native_posts' => $group->where('origin', 'native')->count(),
-                'impressions' => self::sum($group->pluck('impressions')),
-                'engagements' => self::sum($group->pluck('engagements')),
+                'impressions' => $impressions,
+                'engagements' => $engagements,
+                'read' => $read,
                 'blocked' => $why,
             ];
         })->sortByDesc(fn (array $p): array => [$p['posts'], $p['impressions'] ?? -1])->values()->all();

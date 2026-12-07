@@ -80,7 +80,7 @@ abstract class AbstractPublicationSync implements ShouldQueue
         AnalyticsJobLog $log,
     ): void {
         $channel = SocialAccount::query()
-            ->connected()
+            ->readableForAnalytics()
             ->includedInAnalytics()
             ->find($this->socialAccountId);
 

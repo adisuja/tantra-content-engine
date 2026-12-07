@@ -51,7 +51,7 @@ class BootstrapAccountAnalytics implements ShouldQueue
     public function handleFor(string $socialAccountId): void
     {
         $account = SocialAccount::query()
-            ->connected()
+            ->readableForAnalytics()
             ->includedInAnalytics()
             ->find($socialAccountId);
 

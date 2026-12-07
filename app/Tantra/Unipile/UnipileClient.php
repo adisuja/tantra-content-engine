@@ -153,6 +153,25 @@ class UnipileClient
         return $this->get("/{$accountId}/users/me/posts?{$query}", allowFailure: true);
     }
 
+    /**
+     * One page of another member's LinkedIn posts read through this account (GET users/{id}/posts), for a teammate
+     * whose own session is gone: reactions, comments and reposts come back; impressions only to the author.
+     */
+    public function userPosts(string $accountId, string $userId, int $limit = 50, ?string $cursor = null): Response
+    {
+        $query = http_build_query(array_filter(['limit' => $limit, 'cursor' => $cursor], fn ($value): bool => $value !== null && $value !== ''));
+
+        return $this->get("/{$accountId}/users/".rawurlencode($userId)."/posts?{$query}", allowFailure: true);
+    }
+
+    /** @return array<string, mixed>|null a member's LinkedIn profile (handle or id) read through this account */
+    public function userProfile(string $accountId, string $identifier): ?array
+    {
+        $response = $this->get("/{$accountId}/users/".rawurlencode($identifier), allowFailure: true);
+
+        return $response->successful() ? (array) $response->json() : null;
+    }
+
     /** Update the connected account's own LinkedIn profile (PATCH users/me); true when Unipile accepted it. */
     public function updateProfile(string $accountId, array $fields): bool
     {
