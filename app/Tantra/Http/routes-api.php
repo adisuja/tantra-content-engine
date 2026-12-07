@@ -33,6 +33,24 @@ use App\Tantra\Http\Controllers\Web\TeamController;
 use App\Tantra\Http\Controllers\ZernioWebhookController;
 use Illuminate\Support\Facades\Route;
 
+// tantra: the same engine import API through short lived signed addresses from POST /api/gateway/tantra/import-session,
+// so a teammate pushes a batch with only their Tantra CRM key (EnsureSignedImport, Adi 2026-12-07).
+Route::middleware(['api', 'tantra.import-signed', 'throttle:api'])
+    ->prefix('api/tantra/signed')
+    ->name('tantra.signed.')
+    ->group(function (): void {
+        Route::get('/profiles', [ProfileController::class, 'index'])->name('profiles');
+        Route::post('/uploads', [UploadController::class, 'media'])->name('uploads');
+        Route::post('/previews', [UploadController::class, 'preview'])->name('previews');
+        Route::post('/batches', [BatchController::class, 'store'])->name('batches');
+        Route::get('/results', function (Illuminate\Http\Request $request) {
+            $batch = (string) $request->query('batch', '');
+            abort_unless(preg_match('/^[A-Za-z0-9_-]{1,32}$/', $batch) === 1, 422, 'batch is required.');
+
+            return app(ResultsController::class)->show($request, $batch);
+        })->name('results');
+    });
+
 // tantra: engine import API, Account owner's API key only (EnsureOwnerToken).
 Route::middleware(['api', 'auth:api', 'tantra.owner-token', 'throttle:api'])
     ->prefix('api/tantra')

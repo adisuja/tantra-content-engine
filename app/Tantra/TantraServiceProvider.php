@@ -147,6 +147,7 @@ class TantraServiceProvider extends ServiceProvider
         $this->app->make(Router::class)->aliasMiddleware('tantra.admin', EnsureTantraAdmin::class);
         $this->app->make(Router::class)->aliasMiddleware('tantra.runner', EnsureRunnerToken::class);
         $this->app->make(Router::class)->aliasMiddleware('tantra.gateway', AuthenticateTantraGateway::class);
+        $this->app->make(Router::class)->aliasMiddleware('tantra.import-signed', \App\Tantra\Http\Middleware\EnsureSignedImport::class);
         // People land on Review, not the calendar, in Tantra workspaces (PRD 10.2).
         $kernel = $this->app->make(HttpKernel::class);
         if ($kernel instanceof FoundationHttpKernel) {
