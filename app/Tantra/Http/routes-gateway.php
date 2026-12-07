@@ -50,6 +50,9 @@ Route::middleware(['api', 'tantra.gateway', 'throttle:api'])
     ->prefix('api/gateway')
     ->name('tantra.gateway.')
     ->group(function () {
+        // tantra: one key for the batch push: signed import addresses for this member's Account (Adi 2026-12-07).
+        Route::post('/tantra/import-session', [\App\Tantra\Http\Controllers\Api\GatewayImportController::class, 'session'])->name('tantra.import-session');
+
         Route::get('/analytics', [AnalyticsController::class, 'index'])->name('api.analytics.index');
         Route::get('/analytics/publications/{publication}', [AnalyticsController::class, 'showPublication'])
             ->whereUuid('publication')
