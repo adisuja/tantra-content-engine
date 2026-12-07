@@ -8,11 +8,13 @@ use App\Tantra\Kit\KitEvents;
 use App\Tantra\Unipile\UnipileClient;
 use App\Tantra\Unipile\UnipileException;
 use App\Tantra\Zernio\ZernioClient;
+use Carbon\CarbonImmutable;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -20,6 +22,11 @@ use Throwable;
  * tantra: posts one reaction, comment or reply from the person's own Unipile
  * account (PRD 10.5), or, on a Tantra page post, the page's own reply through Zernio. Each action posts at most once; a failure is retried once
  * after 15 seconds, then recorded. A restriction pauses that account for 72 hours.
+ *
+ * Right before posting, the human timing rules are checked again (Adi 2026-12-08): the
+ * member's 08:00 to 22:00 hours, a reply 5 to 90 minutes after its comment, no two accounts
+ * within about 2.5 minutes on the same post, and the account's daily safety ceiling. An
+ * action that fails one is moved later, never dropped: every teammate still engages.
  */
 class RunBoostAction implements ShouldQueue
 {
@@ -32,7 +39,20 @@ class RunBoostAction implements ShouldQueue
         $this->onQueue(Boost::QUEUE);
     }
 
+    /** How many boost actions this process is running inside one another (the sync driver nests them). */
+    private static int $depth = 0;
+
     public function handle(UnipileClient $unipile, ?ZernioClient $zernio = null): void
+    {
+        self::$depth++;
+        try {
+            $this->work($unipile, $zernio);
+        } finally {
+            self::$depth--;
+        }
+    }
+
+    private function work(UnipileClient $unipile, ?ZernioClient $zernio): void
     {
         $action = BoostAction::query()->with('run.post')->find($this->actionId);
         if ($action === null || $action->status !== 'queued') {
@@ -43,23 +63,36 @@ class RunBoostAction implements ShouldQueue
 
             return;
         }
+
+        $profile = null;
+        if ($action->via !== 'zernio') {
+            $profile = $action->user_id ? MemberProfile::query()->find($action->user_id) : null;
+            if ($profile === null || ($blocker = $profile->blocker()) !== null) {
+                $this->settle($action, 'skipped', $blocker ?? 'no member profile');
+
+                return;
+            }
+        }
+
+        if ($action->kind === 'reply') {
+            $parent = $action->parent;
+            if ($parent === null || in_array($parent->status, ['skipped', 'failed'], true)) {
+                $this->settle($action, 'skipped', 'its comment was not posted');
+
+                return;
+            }
+        }
+
+        // Human timing, checked again at the moment of posting (a backlog flushed after downtime must not burst):
+        // never thrown away, only moved later.
+        if (($later = $this->notYet($action, $profile)) !== null) {
+            $this->defer($action, ...$later);
+
+            return;
+        }
+
         if ($action->via === 'zernio') {
             $this->asPage($action, $zernio ?? app(ZernioClient::class));
-
-            return;
-        }
-
-        $profile = $action->user_id ? MemberProfile::query()->find($action->user_id) : null;
-        if ($profile === null || ($blocker = $profile->blocker()) !== null) {
-            $this->settle($action, 'skipped', $blocker ?? 'no member profile');
-
-            return;
-        }
-
-        $postedToday = BoostAction::query()->where('unipile_account_id', $action->unipile_account_id)
-            ->where('status', 'posted')->whereNotIn('kind', ['reaction', 'save'])->where('posted_at', '>=', now()->startOfDay())->count();
-        if (! in_array($action->kind, ['reaction', 'save'], true) && $postedToday >= $profile->daily_boost_cap) {
-            $this->settle($action, 'skipped', 'daily cap reached');
 
             return;
         }
@@ -88,18 +121,7 @@ class RunBoostAction implements ShouldQueue
             }
         }
         if ($action->kind === 'reply') {
-            $parent = $action->parent;
-            if ($parent === null || in_array($parent->status, ['skipped', 'failed'], true)) {
-                $this->settle($action, 'skipped', 'its comment was not posted');
-
-                return;
-            }
-            if ($parent->status !== 'posted') {
-                $this->release(30);
-
-                return;
-            }
-            $parentRef = $parent->unipile_ref;
+            $parentRef = $action->parent?->unipile_ref;
         }
 
         try {
@@ -126,6 +148,79 @@ class RunBoostAction implements ShouldQueue
         $this->finishRun($run);
     }
 
+    /**
+     * When the action must wait, the moment it may go and why; null when it may go now.
+     *
+     * @return array{0: CarbonImmutable, 1: string}|null
+     */
+    private function notYet(BoostAction $action, ?MemberProfile $profile): ?array
+    {
+        $now = now()->toImmutable();
+        $random = app(BoostRandom::class);
+        $clock = new BoostClock($random);
+        $zone = $action->via === 'zernio'
+            ? BoostClock::timezoneFor(null, (string) $action->run->item?->workspace_id)
+            : BoostClock::timezoneFor($profile?->user);
+
+        if (! $clock->inHours($now, $zone)) {
+            return [$clock->fit($now, $zone), 'outside the member\'s hours'];
+        }
+
+        if ($action->kind === 'reply' && ($parent = $action->parent) !== null) {
+            // As planned, and never sooner than 5 minutes after the comment actually went out.
+            $gap = max((int) config('tantra.boost.reply_min', 300), (int) $action->offset_seconds - (int) $parent->offset_seconds);
+            $planned = $parent->run_at !== null ? CarbonImmutable::instance($parent->run_at) : $now;
+            $since = $parent->status === 'posted' && $parent->posted_at !== null
+                ? CarbonImmutable::instance($parent->posted_at)
+                : ($planned->isAfter($now) ? $planned : $now);
+            $due = $since->addSeconds($gap);
+            if ($parent->status !== 'posted' || $due->isAfter($now)) {
+                return [$clock->fit($due, $zone), 'waits for its comment'];
+            }
+        }
+        if ($action->kind === 'author_reply' && $action->run->published_at !== null) {
+            $due = CarbonImmutable::instance($action->run->published_at)->addSeconds((int) config('tantra.boost.reply_min', 300));
+            if ($due->isAfter($now)) {
+                return [$clock->fit($due, $zone), 'waits for the first comment'];
+            }
+        }
+
+        $gap = (int) config('tantra.boost.account_gap', 150);
+        $who = fn (BoostAction $a): string => $a->via === 'zernio' ? 'page' : (string) $a->unipile_account_id;
+        $latest = BoostAction::query()->where('run_id', $action->run_id)->where('status', 'posted')->where('posted_at', '>', $now->subSeconds($gap))->get()
+            ->filter(fn (BoostAction $a): bool => $who($a) !== $who($action))
+            ->max(fn (BoostAction $a): int => $a->posted_at->getTimestamp());
+        if ($latest !== null) {
+            $at = CarbonImmutable::createFromTimestamp($latest)->addSeconds($gap + $random->int(0, 90));
+
+            return [$clock->fit($at, $zone), 'another teammate just acted on this post'];
+        }
+
+        if ($profile !== null && ! in_array($action->kind, ['reaction', 'save'], true)) {
+            $postedToday = BoostAction::query()->where('unipile_account_id', $action->unipile_account_id)
+                ->where('status', 'posted')->whereNotIn('kind', ['reaction', 'save'])
+                ->where('posted_at', '>=', BoostClock::startOfDay($now, $zone))->count();
+            if ($postedToday >= $profile->daily_boost_cap) {
+                return [$clock->nextDay($now, $zone), 'daily safety ceiling reached'];
+            }
+        }
+
+        return null;
+    }
+
+    /** Keep the action queued and run it again at $at. */
+    private function defer(BoostAction $action, CarbonImmutable $at, string $why): void
+    {
+        $action->forceFill(['run_at' => $at])->save();
+        Log::info('tantra boost: action moved later', ['action' => $action->id, 'kind' => $action->kind, 'run_at' => $at->toIso8601ZuluString(), 'why' => $why]);
+
+        // A sync queue runs the job again at once, inside this one, forever; a real queue waits until $at.
+        if (self::$depth > 1) {
+            return;
+        }
+        self::dispatch($action->id)->delay($at);
+    }
+
     /** The Tantra page answers on its own post through Zernio, in the comment's thread. */
     private function asPage(BoostAction $action, ZernioClient $zernio): void
     {
@@ -141,18 +236,7 @@ class RunBoostAction implements ShouldQueue
 
         $commentUrn = null;
         if ($action->kind === 'reply') {
-            $parent = $action->parent;
-            if ($parent === null || in_array($parent->status, ['skipped', 'failed'], true)) {
-                $this->settle($action, 'skipped', 'its comment was not posted');
-
-                return;
-            }
-            if ($parent->status !== 'posted') {
-                $this->release(30);
-
-                return;
-            }
-            $commentUrn = ZernioClient::commentUrn($urn, (string) $parent->unipile_ref);
+            $commentUrn = ZernioClient::commentUrn($urn, (string) $action->parent?->unipile_ref);
         }
 
         $response = $zernio->commentAsPage($accountId, $urn, $commentUrn, (string) $action->text, 'tantra-boost-'.$action->id);

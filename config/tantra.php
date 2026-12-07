@@ -156,11 +156,27 @@ return [
     ],
     'boost' => [
         'enabled' => (bool) env('TANTRA_BOOST_ENABLED', false),
-        'window_min' => (int) env('TANTRA_BOOST_WINDOW_MIN', 60),
-        'window_max' => (int) env('TANTRA_BOOST_WINDOW_MAX', 180),
-        'reply_min' => 120,
-        'reply_max' => 480,
+        // tantra: human timing (Adi 2026-12-08). Every teammate still engages on every post; only the pattern changes.
+        // Nothing in the first 10 minutes; each account's first touch is log-normal (median 75 minutes), capped at 36 hours.
+        'first_delay' => 600,
+        'spread_median' => (int) env('TANTRA_BOOST_SPREAD_MEDIAN', 4500),
+        'spread_sigma' => 1.0,
+        'spread_max' => 129600,
+        // Two accounts never act within this many seconds of each other on one post (plus 0 to 90 s jitter).
+        'account_gap' => 150,
+        'self_gap' => 20,
+        // A reply lands 5 to 90 minutes after the comment it answers.
+        'reply_min' => 300,
+        'reply_max' => 5400,
+        // Actions run only from 08:00 to 22:00 in the member's timezone (theirs, else their workspace's, else this one).
+        'hours' => array_map('intval', explode('-', (string) env('TANTRA_BOOST_HOURS', '8-22'), 2)) + [8, 22],
+        'timezone' => env('TANTRA_BOOST_TIMEZONE', 'Asia/Kolkata'),
+        'opening_jitter' => [180, 5400],
+        // Per-account safety ceiling on comments and replies a day (MemberProfile.daily_boost_cap); a hit defers to the next day.
         'daily_cap' => 15,
+        'defer_spread' => [300, 14400],
+        // Two comments this similar (percent, after normalising) count as the same text.
+        'similarity' => 85,
         // tantra: every pod member also saves the post (Adi 2026-11-30), a little after their own comment or reply.
         'save' => (bool) env('TANTRA_BOOST_SAVE', true),
         'save_after_min' => 20,
