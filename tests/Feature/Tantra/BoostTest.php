@@ -14,9 +14,11 @@ use App\Tantra\Boost\BoostPlanner;
 use App\Tantra\Boost\BoostRun;
 use App\Tantra\Boost\MemberProfile;
 use App\Tantra\Boost\RunBoostAction;
+use App\Tantra\Boost\ThreadDelivery;
 use App\Tantra\Review\Actions\ImportBatch;
 use App\Tantra\Review\Models\ReviewItem;
 use App\Tantra\Review\Models\WorkspaceSettings;
+use App\Tantra\Unipile\UnipileClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Http;
 
@@ -63,7 +65,7 @@ beforeEach(function () {
     $this->post->forceFill(['status' => PostStatus::Published, 'platform_post_id' => 'urn:li:share:7000000000000000001'])->saveQuietly();
 });
 
-it('plans the thread as written: comments in the window, reactions first, replies after their comment', function () {
+it('plans the thread as written: comments from each person\'s own moment, a reaction too, replies after their comment', function () {
     $run = BoostRun::query()->create(['post_id' => $this->post->id, 'review_item_id' => $this->item->id, 'status' => 'running']);
     $start = CarbonImmutable::parse('2026-11-16 13:30:00', 'UTC');
 
@@ -75,12 +77,13 @@ it('plans the thread as written: comments in the window, reactions first, replie
     $aquilaComment = $actions->first(fn (BoostAction $a) => $a->kind === 'comment' && $a->profile_key === 'aquila');
     $replyToAquila = $actions->first(fn (BoostAction $a) => $a->kind === 'reply' && $a->entry_index === 3);
 
+    // Every draw at its midpoint: Adi's first touch lands at the median (75 minutes), he reacts first, then comments.
     expect($adiComment->status)->toBe('queued')
-        ->and($adiComment->offset_seconds)->toBeGreaterThanOrEqual(60)->toBeLessThanOrEqual(180)
-        ->and($adiReaction->offset_seconds)->toBeLessThan($adiComment->offset_seconds)
+        ->and($adiReaction->offset_seconds)->toBe(4500)
+        ->and($adiComment->offset_seconds)->toBe(4500 + 310)
         ->and($replyToAdi->parent_action_id)->toBe($adiComment->id)
         ->and($replyToAdi->unipile_account_id)->toBe('acc_nelbin')
-        ->and($replyToAdi->offset_seconds - $adiComment->offset_seconds)->toBeGreaterThanOrEqual(120)
+        ->and($replyToAdi->offset_seconds - $adiComment->offset_seconds)->toBeGreaterThanOrEqual(300)->toBeLessThanOrEqual(5400 + 240)
         ->and($aquilaComment->status)->toBe('skipped')
         ->and($aquilaComment->error)->toBe('no consent to post in their name')
         ->and($replyToAquila->status)->toBe('skipped')
@@ -100,8 +103,8 @@ it('posts a reply in its comment thread once the comment is posted', function ()
     $comment = BoostAction::query()->where('kind', 'comment')->where('profile_key', 'adi')->sole();
     $reply = BoostAction::query()->where('kind', 'reply')->where('entry_index', 2)->sole();
 
-    (new RunBoostAction($comment->id))->handle(app(App\Tantra\Unipile\UnipileClient::class));
-    (new RunBoostAction($reply->id))->handle(app(App\Tantra\Unipile\UnipileClient::class));
+    runBoostActionWhenDue($comment);
+    runBoostActionWhenDue($reply);
 
     expect($comment->refresh()->status)->toBe('posted')
         ->and($comment->unipile_ref)->toBe('cmt_1')
@@ -122,7 +125,7 @@ it('pauses an account for 72 hours when LinkedIn restricts it', function () {
     (new BoostPlanner(fn (int $min, int $max): int => $min))->plan($run, CarbonImmutable::now());
     $comment = BoostAction::query()->where('kind', 'comment')->where('profile_key', 'adi')->sole();
 
-    (new RunBoostAction($comment->id))->handle(app(App\Tantra\Unipile\UnipileClient::class));
+    runBoostActionWhenDue($comment);
 
     expect($comment->refresh()->status)->toBe('failed')
         ->and(MemberProfile::query()->find($this->adi->id)->boost_paused_until->isFuture())->toBeTrue();
@@ -136,7 +139,7 @@ it('posts nothing while boosting is switched off', function () {
     (new BoostPlanner)->plan($run, CarbonImmutable::now());
     $comment = BoostAction::query()->where('kind', 'comment')->where('profile_key', 'adi')->sole();
 
-    (new RunBoostAction($comment->id))->handle(app(App\Tantra\Unipile\UnipileClient::class));
+    (new RunBoostAction($comment->id))->handle(app(UnipileClient::class));
 
     expect($comment->refresh()->status)->toBe('skipped');
     Http::assertNothingSent();
@@ -179,7 +182,7 @@ it('shows on the review screen exactly what the boost will do, before and after 
         'unipile.test/v2/*/posts/*' => Http::response(['id' => 'soc_1']),
     ]);
 
-    $before = collect(App\Tantra\Boost\ThreadDelivery::for($this->item, $this->post, null)['entries'])->keyBy('index');
+    $before = collect(ThreadDelivery::for($this->item, $this->post, null)['entries'])->keyBy('index');
     expect($before[0]['state'])->toBe('ready')->and($before[0]['via'])->toBe('unipile')
         ->and($before[1]['state'])->toBe('blocked')->and($before[1]['reason'])->toBe('no consent to post in their name')
         ->and($before[2]['kind'])->toBe('reply')->and($before[2]['state'])->toBe('ready')
@@ -188,9 +191,9 @@ it('shows on the review screen exactly what the boost will do, before and after 
     $run = BoostRun::query()->create(['post_id' => $this->post->id, 'review_item_id' => $this->item->id, 'status' => 'running']);
     (new BoostPlanner(fn (int $min, int $max): int => $min))->plan($run, CarbonImmutable::now());
     $comment = BoostAction::query()->where('kind', 'comment')->where('profile_key', 'adi')->sole();
-    (new RunBoostAction($comment->id))->handle(app(App\Tantra\Unipile\UnipileClient::class));
+    runBoostActionWhenDue($comment);
 
-    $after = collect(App\Tantra\Boost\ThreadDelivery::for($this->item, $this->post, null)['entries'])->keyBy('index');
+    $after = collect(ThreadDelivery::for($this->item, $this->post, null)['entries'])->keyBy('index');
     expect($after[0]['state'])->toBe('posted')
         ->and($after[1]['state'])->toBe('skipped')
         ->and($after[2]['state'])->toBe('queued');
@@ -206,7 +209,7 @@ it('has every pod member who can boost save the post once, after their first com
     // Aquila never gave consent, so her comment is skipped and she saves nothing; Adi and Nelbin save once each.
     expect($saves->pluck('unipile_account_id')->sort()->values()->all())->toBe(['acc_adi', 'acc_nelbin'])
         ->and($saves->every(fn (BoostAction $a) => $a->status === 'queued'))->toBeTrue()
-        ->and($saves->firstWhere('unipile_account_id', 'acc_adi')->offset_seconds)->toBe($adiComment->offset_seconds + 20);
+        ->and($saves->firstWhere('unipile_account_id', 'acc_adi')->offset_seconds)->toBeGreaterThan($adiComment->offset_seconds);
 });
 
 it('plans no saves when saving is switched off', function () {
@@ -230,7 +233,7 @@ it('saves the post through the LinkedIn raw route and checks the save stuck', fu
     (new BoostPlanner(fn (int $min, int $max): int => $min))->plan($run, CarbonImmutable::now());
     $save = BoostAction::query()->where('kind', 'save')->where('unipile_account_id', 'acc_adi')->sole();
 
-    (new RunBoostAction($save->id))->handle(app(App\Tantra\Unipile\UnipileClient::class));
+    runBoostActionWhenDue($save);
 
     expect($save->refresh()->status)->toBe('posted')
         ->and($save->unipile_ref)->toBe('saved:urn:li:activity:7000000000000000009');
@@ -240,7 +243,7 @@ it('saves the post through the LinkedIn raw route and checks the save stuck', fu
 });
 
 it('reads the activity behind a Unipile post id or a share URL', function () {
-    expect(App\Tantra\Unipile\UnipileClient::activityUrn(base64_encode('["activity:7533194797499514881"]')))->toBe('urn:li:activity:7533194797499514881')
-        ->and(App\Tantra\Unipile\UnipileClient::activityUrn('soc_1', 'https://www.linkedin.com/posts/x_we-reached-activity-7533194797499514881-I6l_'))->toBe('urn:li:activity:7533194797499514881')
-        ->and(App\Tantra\Unipile\UnipileClient::activityUrn('soc_1', 'urn:li:share:1'))->toBeNull();
+    expect(UnipileClient::activityUrn(base64_encode('["activity:7533194797499514881"]')))->toBe('urn:li:activity:7533194797499514881')
+        ->and(UnipileClient::activityUrn('soc_1', 'https://www.linkedin.com/posts/x_we-reached-activity-7533194797499514881-I6l_'))->toBe('urn:li:activity:7533194797499514881')
+        ->and(UnipileClient::activityUrn('soc_1', 'urn:li:share:1'))->toBeNull();
 });

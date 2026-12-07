@@ -14,6 +14,10 @@ use App\Models\User;
 use App\Models\Workspace;
 use App\Services\Http\HostResolver;
 use App\Support\Social\PendingConnection;
+use App\Tantra\Boost\BoostAction;
+use App\Tantra\Boost\RunBoostAction;
+use App\Tantra\Unipile\UnipileClient;
+use App\Tantra\Zernio\ZernioClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpClientRequest;
 use Illuminate\Support\Facades\Bus;
@@ -995,4 +999,15 @@ function trypostConfigWith(array $environment): array
             }
         }
     }
+}
+
+/**
+ * tantra: run one planned team boost action at the moment it was planned for
+ * (inside the member's hours, after its comment), as the queue would.
+ */
+function runBoostActionWhenDue(BoostAction $action, ?ZernioClient $zernio = null): void
+{
+    test()->travelTo($action->refresh()->run_at);
+
+    (new RunBoostAction($action->id))->handle(app(UnipileClient::class), $zernio);
 }

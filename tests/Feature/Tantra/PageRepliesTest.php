@@ -12,7 +12,6 @@ use App\Tantra\Boost\BoostAction;
 use App\Tantra\Boost\BoostPlanner;
 use App\Tantra\Boost\BoostRun;
 use App\Tantra\Boost\MemberProfile;
-use App\Tantra\Boost\RunBoostAction;
 use App\Tantra\Giveaway\GiveawayReplies;
 use App\Tantra\Giveaway\GiveawayReply;
 use App\Tantra\Review\Actions\ImportBatch;
@@ -72,8 +71,8 @@ it('posts the teammate comment through Unipile and the page reply through Zernio
     expect($comment->via)->toBe('unipile')->and($reply->via)->toBe('zernio')->and($reply->status)->toBe('queued')
         ->and(BoostAction::query()->where('kind', 'reaction')->pluck('profile_key')->all())->toBe(['aquila']);
 
-    (new RunBoostAction($comment->id))->handle(app(UnipileClient::class));
-    (new RunBoostAction($reply->id))->handle(app(UnipileClient::class), app(ZernioClient::class));
+    runBoostActionWhenDue($comment);
+    runBoostActionWhenDue($reply, app(ZernioClient::class));
 
     expect($reply->refresh()->status)->toBe('posted');
     Http::assertSent(fn ($r): bool => str_contains($r->url(), 'zernio.test/api/v1/inbox/comments/')

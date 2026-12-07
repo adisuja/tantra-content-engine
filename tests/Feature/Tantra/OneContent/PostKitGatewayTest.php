@@ -186,7 +186,7 @@ it('posts the author reply under the first comment from the author account', fun
     $reply = BoostAction::query()->where('kind', 'author_reply')->sole();
     expect($reply->error)->toBeNull()->and($reply->status)->toBe('queued')->and($reply->unipile_account_id)->toBe('acc_adi');
 
-    (new RunBoostAction($reply->id))->handle(app(UnipileClient::class));
+    runBoostActionWhenDue($reply);
 
     expect($reply->refresh()->status)->toBe('posted')->and($reply->unipile_ref)->toBe('rep_author');
     Http::assertSent(fn ($r): bool => str_ends_with($r->url(), '/acc_adi/posts/soc_9/comments/cmt_first') && $r['text'] === 'Thanks for reading.');
