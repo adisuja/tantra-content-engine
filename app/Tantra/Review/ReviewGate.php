@@ -82,7 +82,8 @@ final class ReviewGate
     }
 
     /**
-     * The review owner rule for saving a thread, editing the post text, approving, unapproving and rejecting: skipped on a CRM call (crmCaller),
+     * The review owner rule for saving a thread, editing the post text, approving, unapproving, rejecting, requesting changes and
+     * editing a follow-up message or a team comment: skipped on a CRM call (crmCaller),
      * kept for the engine's own web UI.
      */
     public static function assertReviewOwnerUnlessCrm(User $user, ReviewItem $item): void
@@ -191,8 +192,17 @@ final class ReviewGate
             ])->values()->all();
     }
 
+    /**
+     * Who may sign off a number. On a CRM call (crmCaller) every team member may: the CRM applies the team's own approver rule
+     * before it calls, and a number waiting on one named person must never stop a teammate from approving (Adi 12 Dec 2026).
+     * The engine's own web UI keeps the review owner (or, for `adi` numbers, the Account owner).
+     */
     public static function canSign(User $user, ReviewItem $item, string $signer): bool
     {
+        if (self::crmCaller()) {
+            return true;
+        }
+
         return $signer === 'adi' ? self::isAccountOwner($user, $item) : self::isReviewOwner($user, $item);
     }
 }
