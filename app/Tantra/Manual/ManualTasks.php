@@ -189,7 +189,8 @@ final class ManualTasks
         if (! $task->isOpen()) {
             throw ValidationException::withMessages(['task' => 'This task is already '.$task->status.'.']);
         }
-        if (! ReviewGate::isReviewOwner($user, $task->item)) {
+        // On a CRM call every team member may mark it (the CRM applies the team's rule); the engine's own UI keeps the owner.
+        if (! ReviewGate::crmCaller() && ! ReviewGate::isReviewOwner($user, $task->item)) {
             throw ValidationException::withMessages(['task' => 'Only the owner of this post can mark it.']);
         }
     }

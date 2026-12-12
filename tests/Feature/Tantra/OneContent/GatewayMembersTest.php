@@ -147,3 +147,35 @@ it('does not set up an unknown teammate without a signed email, or for a workspa
 
     expect(User::query()->whereIn('clerk_user_id', ['user_NoEmailTeammate000001', 'user_WrongPinTeammate00001', 'user_ForgedEmailMate00001', 'user_ElsewhereMate0000001'])->exists())->toBeFalse();
 });
+
+it('lets a plain member approve a post with numbers to sign off, owner and Adi alike, and request changes (12 Dec 2026)', function () {
+    ImportBatch::execute($this->owner, ['engine_batch_id' => '42', 'posts' => [
+        ['engine_post_id' => 'M2N1', 'profile' => 'adi', 'platform' => 'linkedin', 'date' => now()->addDays(8)->toDateString(), 'time' => '08:30', 'tz' => 'UTC',
+            'text' => 'With numbers.', 'numbers_for_signoff' => ['each rate divided by your own last run', ['text' => '736 visits', 'signer' => 'adi']]],
+        ['engine_post_id' => 'M2N2', 'profile' => 'adi', 'platform' => 'linkedin', 'date' => now()->addDays(9)->toDateString(), 'time' => '08:30', 'tz' => 'UTC',
+            'text' => 'Send me back.', 'numbers_for_signoff' => ['56 sign-ups']],
+    ]]);
+    $item = ReviewItem::query()->where('engine_post_id', 'M2N1')->sole();
+    $other = ReviewItem::query()->where('engine_post_id', 'M2N2')->sole();
+
+    $numbers = oneGatewayCall($this, 'GET', "/api/gateway/tantra/review/{$item->id}/comments", member: M2_MEMBER)->assertOk()->json('data.numbers_for_signoff');
+    expect(array_column($numbers, 'can_sign'))->toBe([true, true]);
+
+    // Approve signs off every open number as this member, then schedules the post.
+    oneGatewayCall($this, 'POST', "/api/gateway/tantra/review/{$item->id}/approve", member: M2_MEMBER)->assertOk();
+    $item->refresh();
+    expect($item->review_status)->not->toBe(ReviewStatus::InReview)
+        ->and(array_column($item->numbers_for_signoff, 'signed_by'))->toBe([$this->member->id, $this->member->id]);
+
+    oneGatewayCall($this, 'POST', "/api/gateway/tantra/review/{$other->id}/sign-off", ['index' => 0], member: M2_MEMBER)->assertOk();
+    oneGatewayCall($this, 'POST', "/api/gateway/tantra/review/{$other->id}/request-changes", ['note' => 'Shorter hook.'], member: M2_MEMBER)->assertOk();
+    expect($other->refresh()->review_status)->toBe(ReviewStatus::ChangesRequested);
+});
+
+it('keeps the review owner rule for numbers in the engine\'s own UI', function () {
+    ImportBatch::execute($this->owner, ['engine_batch_id' => '43', 'posts' => [['engine_post_id' => 'M2N3', 'profile' => 'adi', 'platform' => 'linkedin', 'text' => 'Own UI.', 'numbers_for_signoff' => ['1 number']]]]);
+    $item = ReviewItem::query()->where('engine_post_id', 'M2N3')->sole();
+
+    expect(\App\Tantra\Review\ReviewGate::canSign($this->member, $item, 'owner'))->toBeFalse()
+        ->and(\App\Tantra\Review\ReviewGate::canSign($this->owner, $item, 'owner'))->toBeTrue();
+});

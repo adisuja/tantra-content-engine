@@ -76,7 +76,7 @@ class GatewayTasksController extends Controller
             'media_url' => $t->media_url,
             'posted_url' => $t->posted_url,
             'review_ref' => $t->review_item_id,
-            'can_mark' => $t->item !== null && ReviewGate::isReviewOwner($user, $t->item),
+            'can_mark' => $t->item !== null && (ReviewGate::crmCaller() || ReviewGate::isReviewOwner($user, $t->item)),
         ];
     }
 }

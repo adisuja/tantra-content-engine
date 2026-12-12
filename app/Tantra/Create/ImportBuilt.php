@@ -211,7 +211,7 @@ final class ImportBuilt
      */
     public static function edit(User $user, ReviewItem $item, array $built): void
     {
-        ReviewGate::assertReviewOwner($user, $item);
+        ReviewGate::assertReviewOwnerUnlessCrm($user, $item);
         if (! in_array($item->review_status, ReviewFeed::STATES['waiting'], true)) {
             throw ValidationException::withMessages(['review' => 'Only a post waiting for review can be edited.']);
         }

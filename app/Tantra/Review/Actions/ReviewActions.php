@@ -145,7 +145,7 @@ final class ReviewActions
 
     public static function requestChanges(User $user, ReviewItem $item, string $note): void
     {
-        ReviewGate::assertReviewOwner($user, $item);
+        ReviewGate::assertReviewOwnerUnlessCrm($user, $item);
         self::assertStatus($item, [ReviewStatus::InReview, ReviewStatus::ChangesRequested]);
 
         if (blank($note)) {
@@ -189,7 +189,7 @@ final class ReviewActions
      */
     public static function editMessage(User $user, ReviewItem $item, string $channel, ?string $text): void
     {
-        ReviewGate::assertReviewOwner($user, $item);
+        ReviewGate::assertReviewOwnerUnlessCrm($user, $item);
         if (! array_key_exists($channel, Messages::CHANNELS)) {
             throw ValidationException::withMessages(['channel' => 'No such message.']);
         }
@@ -218,7 +218,7 @@ final class ReviewActions
 
     public static function editThreadEntry(User $user, ReviewItem $item, int $index, ?string $text, ?bool $excluded): void
     {
-        ReviewGate::assertReviewOwner($user, $item);
+        ReviewGate::assertReviewOwnerUnlessCrm($user, $item);
         if (in_array($item->review_status, [ReviewStatus::Published, ReviewStatus::Rejected, ReviewStatus::Superseded], true)) {
             throw ValidationException::withMessages(['thread' => 'This post is '.str_replace('_', ' ', $item->review_status->value).'.']);
         }
