@@ -304,7 +304,7 @@ class PieceLinks
 
         $created = null;
         $code = '';
-        for ($n = 1; $n <= 9 && $created === null; $n++) {
+        for ($n = 1; $n <= 14 && $created === null; $n++) {
             $code = LinkRules::code($piece->memberKey, $piece->name, $piece->platform, $placement, $medium, $n);
             if (TrackedLink::query()->where('code', $code)->exists()) {
                 continue;
@@ -339,7 +339,7 @@ class PieceLinks
     {
         $created = null;
         $code = '';
-        for ($n = 1; $n <= 9 && $created === null; $n++) {
+        for ($n = 1; $n <= 14 && $created === null; $n++) {
             $code = LinkRules::code($piece->memberKey, $piece->name, $piece->platform, $placement, $medium, $n);
             if (TrackedLink::query()->where('code', $code)->when($existing !== null, fn ($q) => $q->whereKeyNot($existing->id))->exists()) {
                 continue;

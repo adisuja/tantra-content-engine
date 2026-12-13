@@ -220,7 +220,8 @@ final class LinkRules
     {
         $initials = self::initials($memberKey);
         $word = self::topicWord($pieceName);
-        if ($word === '') {
+        // Counters 2 to 9 are the readable retries; past that (or with no usable word) a random code.
+        if ($word === '' || $n > 9) {
             return self::randomCode($memberKey.'|'.$pieceName.'|'.$placement.'|'.$platform.'|'.$n);
         }
         $counter = $n > 1 ? (string) $n : '';
