@@ -70,6 +70,8 @@ return [
         'url' => env('ZERNIO_API_URL', 'https://zernio.com/api/v1'),
         'webhook_secret' => env('ZERNIO_WEBHOOK_SECRET'),
         'max_accounts' => 2,
+        // The logo on Zernio's hosted connect screen ("Tantra wants to connect to your Instagram"). Left out when empty.
+        'logo_url' => env('ZERNIO_CONNECT_LOGO_URL'),
     ],
 
     // Team engagement through Unipile V2 (PRD 10.5). Off until Adi turns it on.

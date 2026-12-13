@@ -628,7 +628,7 @@ class SocialAccount extends Model
      */
     public function scopeReadableForAnalytics(Builder $query): Builder
     {
-        return $query->where(fn (Builder $q): Builder => $q->where('status', Status::Connected)
+        return $query->withoutZernioNetworks()->where(fn (Builder $q): Builder => $q->where('status', Status::Connected)
             ->orWhere(fn (Builder $dropped): Builder => $dropped
                 ->where('platform', SocialPlatform::UnipileLinkedIn)
                 ->where('status', Status::Disconnected)
@@ -640,6 +640,24 @@ class SocialAccount extends Model
 
     public function scopeIncludedInAnalytics(Builder $query): Builder
     {
-        return $query->whereIn('platform', SocialPlatform::analyticsValues());
+        return $query->whereIn('platform', SocialPlatform::analyticsValues())->withoutZernioNetworks();
+    }
+
+    /**
+     * tantra: leaves out channels connected through Zernio (meta via = zernio), except the Zernio LinkedIn page, whose
+     * numbers the Tantra collectors read already. Zernio analytics for the other networks come in a later phase.
+     */
+    public function scopeWithoutZernioNetworks(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q): Builder => $q->where('platform', SocialPlatform::ZernioLinkedInPage)
+            ->orWhereNull('meta->via')
+            ->orWhere('meta->via', '!=', 'zernio'));
+    }
+
+    /** tantra: only channels whose tokens the Engine holds itself, never one Zernio manages. */
+    public function scopeWithoutZernioManaged(Builder $query): Builder
+    {
+        return $query->where('platform', '!=', SocialPlatform::ZernioLinkedInPage)
+            ->where(fn (Builder $q): Builder => $q->whereNull('meta->via')->orWhere('meta->via', '!=', 'zernio'));
     }
 }

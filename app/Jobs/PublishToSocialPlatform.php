@@ -40,6 +40,7 @@ use App\Support\Social\TikTokPhotoDerivativeCleaner;
 use App\Support\ThreadReplies;
 use App\Tantra\Ops\StubPublisher;
 use App\Tantra\Unipile\UnipilePublisher;
+use App\Tantra\Zernio\ZernioAccounts;
 use App\Tantra\Zernio\ZernioPublisher;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -219,7 +220,7 @@ class PublishToSocialPlatform implements ShouldBeUnique, ShouldQueue
             null => $this->post->markPublicationPublished($platformPostId, $platformUrl),
         };
 
-        if ($this->post->awaitsTikTokVideoId()) {
+        if ($this->post->awaitsTikTokVideoId() && ! ZernioAccounts::managed($this->post->socialAccount)) {
             ResolveTikTokVideoId::dispatch($this->post)
                 ->delay(now()->addSeconds(ResolveTikTokVideoId::FIRST_CHECK_AFTER_SECONDS))
                 ->afterCommit();
@@ -233,6 +234,11 @@ class PublishToSocialPlatform implements ShouldBeUnique, ShouldQueue
 
     private function failForMissingScopes(): bool
     {
+        // tantra: a channel connected through Zernio has no scopes here; Zernio holds the grant.
+        if (ZernioAccounts::managed($this->post->socialAccount)) {
+            return false;
+        }
+
         $missingScopes = array_values(array_diff(
             $this->post->platform->requiredPublishScopes(),
             $this->post->socialAccount->scopes ?? [],
@@ -567,6 +573,11 @@ class PublishToSocialPlatform implements ShouldBeUnique, ShouldQueue
         // tantra: the capacity test's stub stands in for every network (never in production).
         if (StubPublisher::enabled()) {
             return app(StubPublisher::class);
+        }
+
+        // tantra: every channel connected through Zernio publishes through Zernio, whatever its network.
+        if (ZernioAccounts::managed($this->post->socialAccount)) {
+            return app(ZernioPublisher::class);
         }
 
         return match ($this->post->platform) {

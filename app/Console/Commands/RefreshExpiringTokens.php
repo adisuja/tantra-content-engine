@@ -29,6 +29,7 @@ class RefreshExpiringTokens extends Command
         SocialAccount::query()
             ->where('status', Status::Connected)
             ->whereNotNull('token_expires_at')
+            ->withoutZernioManaged() // tantra: Zernio refreshes the tokens of the channels it manages.
             ->where(function (Builder $query) {
                 $query->where(function (Builder $extension) {
                     $extension->whereIn('platform', Platform::accessTokenExtendingPlatformValues())

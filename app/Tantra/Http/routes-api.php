@@ -177,6 +177,8 @@ Route::middleware(['api', 'tantra.crm-key', 'throttle:tantra-engagement-channels
         Route::post('/publish', [CrmPublishController::class, 'publish'])->name('publish');
         Route::post('/publish/delete', [CrmPublishController::class, 'delete'])->name('publish.delete');
         Route::post('/publish/connect', [CrmPublishController::class, 'connect'])->name('publish.connect');
+        Route::post('/publish/zernio-accounts', [CrmPublishController::class, 'zernioAccounts'])->name('publish.zernio-accounts');
+        Route::post('/publish/zernio-disconnect', [CrmPublishController::class, 'zernioDisconnect'])->name('publish.zernio-disconnect');
         Route::post('/repurpose/sources', [CrmRepurposeController::class, 'sources'])->name('repurpose.sources');
         Route::post('/repurpose/targets', [CrmRepurposeController::class, 'targets'])->name('repurpose.targets');
         Route::post('/repurpose/start', [CrmRepurposeController::class, 'start'])->name('repurpose.start');

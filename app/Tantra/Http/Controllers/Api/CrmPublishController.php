@@ -8,7 +8,10 @@ use App\Actions\Post\CreatePosts;
 use App\Enums\Post\CreatedVia;
 use App\Enums\Post\PublishStatus;
 use App\Enums\Post\Status as PostStatus;
+use App\Enums\SocialAccount\Platform;
 use App\Enums\SocialAccount\Status as AccountStatus;
+use App\Exceptions\PlatformUnavailableException;
+use App\Exceptions\Post\QueueBusyException;
 use App\Http\Controllers\Controller;
 use App\Models\Post;
 use App\Models\SocialAccount;
@@ -19,6 +22,10 @@ use App\Tantra\Crm\CrmDeleteRefused;
 use App\Tantra\Crm\CrmNetworkDelete;
 use App\Tantra\Crm\CrmPostPresenter;
 use App\Tantra\Repurpose\Reposts;
+use App\Tantra\Zernio\ZernioAccounts;
+use App\Tantra\Zernio\ZernioClient;
+use App\Tantra\Zernio\ZernioConnectLink;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -34,7 +41,10 @@ use Illuminate\Validation\ValidationException;
  *   POST publish/channels   the channels of the team, by name, with whether each is connected (never a token)
  *   POST publish            schedule a post, or publish it now, to one or more channels of one workspace
  *   POST publish/delete     delete a published post on its network (D33, docs/crm/engine-patches/d33-delete-post/README.md)
- *   POST publish/connect    a signed link that connects one network and comes back to the Tantra app (RF-10, CrmConnectLink)
+ *   POST publish/connect    a signed link that connects one network and comes back to the Tantra app (RF-10, CrmConnectLink);
+ *                           through Zernio for every Zernio network unless provider=native (ZernioConnectLink)
+ *   POST publish/zernio-accounts    the team's channels connected through Zernio
+ *   POST publish/zernio-disconnect  disconnect one of them at Zernio and here
  */
 class CrmPublishController extends Controller
 {
@@ -52,6 +62,10 @@ class CrmPublishController extends Controller
             'network' => Reposts::NETWORK_OF[$c->platform->value] ?? $c->platform->value,
             'workspace' => $c->workspace?->name,
             'connected' => $c->status === AccountStatus::Connected,
+            // Zernio connections PRD P1: which channels run through Zernio, for the billing and health lines.
+            'via' => ZernioAccounts::managed($c) ? ZernioAccounts::VIA : null,
+            'zernio_account_id' => ZernioAccounts::managed($c) ? ZernioAccounts::accountId($c) : null,
+            'connected_at' => $c->created_at?->toIso8601String(),
         ])->values()])->header('Cache-Control', 'no-store, private');
     }
 
@@ -182,8 +196,9 @@ class CrmPublishController extends Controller
             $data = $request->validate([
                 'workspace' => ['required', 'string', 'max:100'],
                 'actor_email' => ['required', 'email', 'max:255'],
-                'network' => ['required', 'string', 'in:'.implode(',', CrmConnectLink::NETWORKS)],
+                'network' => ['required', 'string', 'in:'.implode(',', array_unique([...CrmConnectLink::NETWORKS, ...array_keys(ZernioAccounts::NETWORKS)]))],
                 'return_url' => ['required', 'string', 'max:1000'],
+                'provider' => ['nullable', 'string', 'in:zernio,native'],
             ]);
         } catch (ValidationException $e) {
             return $this->refuse(422, 'validation', (string) collect($e->errors())->flatten()->first());
@@ -192,8 +207,12 @@ class CrmPublishController extends Controller
         if ($return === null) {
             return $this->refuse(422, 'invalid_return', 'The return URL must be the invite page of the Tantra app.');
         }
-        $route = CrmConnectLink::startRoute($data['network']);
-        if ($route === null) {
+
+        // Zernio connections PRD P1: every network but LinkedIn profiles, Bluesky and Mastodon connects through Zernio when
+        // it is set up here, unless the CRM asks for the native app (the main team's switch).
+        $viaZernio = ($data['provider'] ?? null) !== 'native' && ZernioClient::configured() && ZernioAccounts::isNetwork($data['network']);
+        $route = $viaZernio ? null : CrmConnectLink::startRoute($data['network']);
+        if (! $viaZernio && $route === null) {
             return $this->refuse(404, 'no_link');
         }
 
@@ -213,9 +232,93 @@ class CrmPublishController extends Controller
 
         return response()->json(['data' => [
             'network' => $data['network'],
-            'url' => CrmConnectLink::signedUrl($actor, $workspace, $data['network'], $return),
+            'provider' => $viaZernio ? ZernioAccounts::VIA : 'native',
+            'url' => $viaZernio
+                ? ZernioConnectLink::start($actor, $workspace, $data['network'], $return)
+                : CrmConnectLink::signedUrl($actor, $workspace, $data['network'], $return),
             'expires_at' => now()->addMinutes(CrmConnectLink::TTL_MINUTES)->toIso8601String(),
         ]])->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * Zernio connections PRD P1: every channel connected through Zernio in the team's workspaces, by the CRM's network key,
+     * for its billing and health lines.
+     */
+    public function zernioAccounts(Request $request): JsonResponse
+    {
+        try {
+            $data = $request->validate(['workspace' => ['required', 'string', 'max:100']]);
+        } catch (ValidationException $e) {
+            return $this->refuse(422, 'validation', (string) collect($e->errors())->flatten()->first());
+        }
+
+        return response()->json(['data' => $this->managedChannels($data['workspace'])->map(fn (SocialAccount $c): array => [
+            'zernio_account_id' => ZernioAccounts::accountId($c),
+            'network' => ZernioAccounts::crmNetwork($c),
+            'name' => (string) ($c->display_name ?: $c->username),
+            'username' => $c->username,
+            'connected_at' => $c->created_at?->toIso8601String(),
+            'status' => $c->status->value,
+        ])->values()])->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * Zernio connections PRD P1: disconnects one Zernio account of the team. It is deleted at Zernio first (so its monthly
+     * charge stops; a 404 there counts as done), then its channels here go the way Content > Channels removes one.
+     */
+    public function zernioDisconnect(Request $request, ZernioClient $zernio): JsonResponse
+    {
+        try {
+            $data = $request->validate([
+                'workspace' => ['required', 'string', 'max:100'],
+                'zernio_account_id' => ['required', 'string', 'max:100'],
+            ]);
+        } catch (ValidationException $e) {
+            return $this->refuse(422, 'validation', (string) collect($e->errors())->flatten()->first());
+        }
+
+        $channels = $this->managedChannels($data['workspace'])->filter(fn (SocialAccount $c): bool => ZernioAccounts::accountId($c) === $data['zernio_account_id'])->values();
+        if ($channels->isEmpty()) {
+            return $this->refuse(404, 'not_found');
+        }
+
+        $usedElsewhere = SocialAccount::query()
+            ->whereNotIn('id', $channels->pluck('id'))
+            ->where('platform_user_id', $data['zernio_account_id'])
+            ->where(fn ($q) => $q->where('platform', Platform::ZernioLinkedInPage)->orWhere('meta->via', ZernioAccounts::VIA))
+            ->exists();
+        if (! $usedElsewhere && ZernioClient::configured()) {
+            try {
+                $response = $zernio->deleteAccount($data['zernio_account_id']);
+            } catch (PlatformUnavailableException) {
+                return $this->refuse(502, 'zernio_failed', 'Zernio did not answer. Try again in a minute.');
+            }
+            if ($response->failed() && $response->status() !== 404) {
+                return $this->refuse(502, 'zernio_failed', 'Zernio did not disconnect the account. Try again in a minute.');
+            }
+        }
+
+        try {
+            $channels->each(fn (SocialAccount $c) => ZernioAccounts::removeLocal($c));
+        } catch (QueueBusyException $e) {
+            return $this->refuse(409, 'queue_busy', $e->getMessage());
+        }
+
+        return response()->json(['data' => ['disconnected' => true]])->header('Cache-Control', 'no-store, private');
+    }
+
+    /** @return Collection<int, SocialAccount> */
+    private function managedChannels(string $crmWorkspace): Collection
+    {
+        $ids = CrmContent::workspaceIds($crmWorkspace);
+
+        return $ids === [] ? new Collection : SocialAccount::query()
+            ->whereIn('workspace_id', $ids)
+            ->where(fn ($q) => $q->where('platform', Platform::ZernioLinkedInPage)->orWhere('meta->via', ZernioAccounts::VIA))
+            ->orderBy('workspace_id')
+            ->get()
+            ->filter(fn (SocialAccount $c): bool => ZernioAccounts::managed($c))
+            ->values();
     }
 
     /** 403 unknown_person, with the reason when the email already belongs to another Engine account (it is never moved). */

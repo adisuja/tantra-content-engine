@@ -53,6 +53,8 @@ final class UiRoutes
         // The CRM handoff: the signed connect link and its way back, the sign out frame, the signed Canva link (Write media).
         'GET tantra/crm-connect',
         'GET tantra/crm-connect/back',
+        'GET tantra/zernio-connect',
+        'GET tantra/zernio-connect/back',
         'ANY tantra/embed/signout',
         'GET tantra/canva/start',
 

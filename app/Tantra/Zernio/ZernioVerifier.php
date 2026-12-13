@@ -26,7 +26,7 @@ final class ZernioVerifier
             throw new TokenExpiredException('Zernio key missing. Add ZERNIO_API_KEY on the server.');
         }
 
-        $response = app(ZernioClient::class)->account((string) $account->platform_user_id);
+        $response = app(ZernioClient::class)->account(ZernioAccounts::accountId($account));
 
         if ($response->status() === 401 || $response->status() === 403) {
             throw new TokenExpiredException('The Zernio key was refused.');
@@ -35,12 +35,14 @@ final class ZernioVerifier
             throw new PlatformUnavailableException("Zernio account lookup failed ({$response->status()}).", $response->status());
         }
 
-        $found = collect((array) $response->json('accounts'))->first(fn ($a): bool => is_array($a) && (($a['_id'] ?? $a['id'] ?? null) === $account->platform_user_id));
+        $id = ZernioAccounts::accountId($account);
+        $label = $account->platform->label();
+        $found = collect((array) $response->json('accounts'))->first(fn ($a): bool => is_array($a) && (($a['_id'] ?? $a['id'] ?? null) === $id));
         if ($found === null) {
-            throw new TokenExpiredException('This page is no longer connected in Zernio.');
+            throw new TokenExpiredException("This {$label} is no longer connected in Zernio.");
         }
         if ((int) $response->json('statusCounts.disconnected', 0) > 0) {
-            throw new TokenExpiredException('Reconnect the LinkedIn page in Zernio.');
+            throw new TokenExpiredException("Reconnect the {$label} in Zernio.");
         }
 
         return true;

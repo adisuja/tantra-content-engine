@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace App\Tantra\Zernio;
 
 use App\Dto\MediaItem;
+use App\Enums\PostPlatform\ContentType;
+use App\Enums\SocialAccount\Platform;
 use App\Exceptions\PlatformUnavailableException;
 use App\Exceptions\Social\ErrorCategory;
 use App\Models\Post;
 use App\Services\Social\ContentSanitizer;
 use App\Support\ThreadReplies;
+use App\Support\YouTubeMetadata;
 use Illuminate\Http\Client\Response;
 
 /**
- * tantra: publishes a Tantra LinkedIn page post through Zernio (PRD 10.4).
+ * tantra: publishes a post through Zernio (PRD 10.4): the Tantra LinkedIn page, and since the Zernio connections PRD
+ * (2026-12-13, P1) every channel connected through Zernio (X, Facebook, Instagram, Threads, TikTok, YouTube,
+ * Pinterest, LinkedIn pages, Google Business).
  *
  * TryPost's scheduler owns the timing, so every post goes out with
  * `publishNow`. A Zernio post is created at most once per Engine post: the
@@ -59,7 +64,7 @@ class ZernioPublisher
 
         $this->remember($post, $id);
 
-        return $this->settle($zernioPost, $id);
+        return $this->settle($zernioPost, $id, $this->networkLabel($post));
     }
 
     /**
@@ -86,14 +91,14 @@ class ZernioPublisher
             $zernioPost = (array) ($retried->json('post') ?? $zernioPost);
         }
 
-        return $this->settle($zernioPost, $id);
+        return $this->settle($zernioPost, $id, $this->networkLabel($post));
     }
 
     /**
      * @param  array<string, mixed>  $zernioPost
      * @return array{id: string, url: ?string}
      */
-    private function settle(array $zernioPost, string $id): array
+    private function settle(array $zernioPost, string $id, string $network): array
     {
         $target = collect((array) ($zernioPost['platforms'] ?? []))->first() ?? [];
         $status = (string) ($target['status'] ?? $zernioPost['status'] ?? '');
@@ -104,7 +109,7 @@ class ZernioPublisher
         }
 
         if ($status === 'failed') {
-            $message = (string) ($target['errorMessage'] ?? $target['error'] ?? 'LinkedIn refused the post.');
+            $message = (string) ($target['errorMessage'] ?? $target['error'] ?? $network.' refused the post.');
             $category = $target['errorCategory'] ?? null;
 
             if ($category === 'platform_rate_limit') {
@@ -133,12 +138,7 @@ class ZernioPublisher
     private function payload(Post $post): array
     {
         $account = $post->socialAccount;
-        $specific = array_filter([
-            'firstComment' => ThreadReplies::of($post->meta)[0]['text'] ?? null,
-            'organizationUrn' => data_get($account?->meta, 'organization_urn'),
-            // A text post with a link shows its card unless the card was turned off.
-            'disableLinkPreview' => $post->attachesLinkPreview() ? null : true,
-        ], fn ($value): bool => filled($value));
+        $network = ZernioAccounts::zernioPlatform($post->platform ?? $account?->platform ?? Platform::ZernioLinkedInPage);
 
         $media = $post->mediaItems->map(fn (MediaItem $item): array => [
             'url' => $item->url,
@@ -150,22 +150,97 @@ class ZernioPublisher
             },
         ])->values()->all();
 
-        if ($post->mediaItems->contains(fn (MediaItem $item): bool => $item->isDocument())) {
-            $specific['documentTitle'] = (string) (data_get($post->meta, 'document_title')
-                ?: $post->mediaItems->first(fn (MediaItem $item): bool => $item->isDocument())?->original_filename
-                ?: 'Document');
-        }
+        $specific = array_filter($this->platformSpecificData($post, $network), fn ($value): bool => filled($value));
 
         return array_filter([
             'content' => app(ContentSanitizer::class)->forPost($post),
             'mediaItems' => $media ?: null,
             'publishNow' => true,
             'platforms' => [[
-                'platform' => 'linkedin',
-                'accountId' => (string) $account?->platform_user_id,
+                'platform' => $network,
+                'accountId' => $account !== null ? ZernioAccounts::accountId($account) : '',
                 'platformSpecificData' => $specific ?: (object) [],
             ]],
+            'tiktokSettings' => $network === 'tiktok' ? $this->tiktokSettings($post) : null,
         ], fn ($value): bool => $value !== null);
+    }
+
+    /**
+     * Zernio's options for this network (docs.zernio.com/platforms/<network>).
+     *
+     * @return array<string, mixed>
+     */
+    private function platformSpecificData(Post $post, string $network): array
+    {
+        $account = $post->socialAccount;
+        $firstComment = ThreadReplies::of($post->meta)[0]['text'] ?? null;
+        $document = $post->mediaItems->first(fn (MediaItem $item): bool => $item->isDocument());
+
+        return match ($network) {
+            'linkedin' => [
+                'firstComment' => $firstComment,
+                'organizationUrn' => data_get($account?->meta, 'organization_urn'),
+                // A text post with a link shows its card unless the card was turned off.
+                'disableLinkPreview' => $post->attachesLinkPreview() ? null : true,
+                'documentTitle' => $document === null ? null : (string) (data_get($post->meta, 'document_title') ?: $document->original_filename ?: 'Document'),
+            ],
+            'instagram' => [
+                'firstComment' => $firstComment,
+                // A single video is a Reel with no content type; only a Story names one.
+                'contentType' => $post->content_type === ContentType::InstagramStory ? 'story' : null,
+            ],
+            'facebook' => [
+                'firstComment' => $firstComment,
+                'contentType' => match ($post->content_type) {
+                    ContentType::FacebookStory => 'story',
+                    ContentType::FacebookReel => 'reel',
+                    default => null,
+                },
+            ],
+            'youtube' => [
+                'firstComment' => $firstComment,
+                'title' => YouTubeMetadata::title($post->meta, (string) $post->content),
+            ],
+            'pinterest' => [
+                // The board the native Pinterest flow uses: the post's own, else the channel's default.
+                'boardId' => data_get($post->meta, 'board_id') ?? data_get($account?->meta, 'default_board_id'),
+                'title' => filled(data_get($post->meta, 'title')) ? mb_substr((string) data_get($post->meta, 'title'), 0, 100) : null,
+                'link' => data_get($post->meta, 'link'),
+            ],
+            default => [],
+        };
+    }
+
+    /**
+     * TikTok's settings: the privacy the composer picked (public when none), and the consent the composer asks for.
+     *
+     * @return array<string, mixed>
+     */
+    private function tiktokSettings(Post $post): array
+    {
+        return [
+            'privacy_level' => (string) (data_get($post->meta, 'privacy_level') ?: 'PUBLIC_TO_EVERYONE'),
+            'allow_comment' => ! data_get($post->meta, 'disable_comment', false),
+            'allow_duet' => ! data_get($post->meta, 'disable_duet', false),
+            'allow_stitch' => ! data_get($post->meta, 'disable_stitch', false),
+            'content_preview_confirmed' => true,
+            'express_consent_given' => true,
+        ];
+    }
+
+    /** The network's name in a failure message ("Instagram refused the post."). */
+    private function networkLabel(Post $post): string
+    {
+        $platform = $post->platform ?? $post->socialAccount?->platform;
+
+        return match ($platform) {
+            null => 'The network',
+            Platform::ZernioLinkedInPage, Platform::LinkedInPage => 'LinkedIn',
+            Platform::YouTube => 'YouTube',
+            Platform::Facebook => 'Facebook',
+            Platform::GoogleBusiness => 'Google Business',
+            default => $platform->label(),
+        };
     }
 
     private function remember(Post $post, string $id): void

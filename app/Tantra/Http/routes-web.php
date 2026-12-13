@@ -35,6 +35,7 @@ use App\Tantra\Http\Controllers\Web\SignedMediaController;
 use App\Tantra\Http\Controllers\Web\TeamController;
 use App\Tantra\Http\Controllers\Web\ThreadsAppCallbackController;
 use App\Tantra\Http\Controllers\Web\ThreadsRepliesController;
+use App\Tantra\Http\Controllers\ZernioConnectController;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Support\Facades\Route;
 
@@ -243,6 +244,14 @@ Route::middleware(['web', 'signed', 'throttle:20,1'])
 Route::middleware(['web'])
     ->get('tantra/crm-connect/back', [CrmConnectController::class, 'back'])
     ->name('tantra.crm-connect.back');
+// tantra: Zernio connections PRD P1, the same round trip through Zernio's hosted connect (ZernioConnectLink). The way back
+// carries Zernio's own query params, so its signature is checked in the controller with those left out.
+Route::middleware(['web', 'signed', 'throttle:20,1'])
+    ->get('tantra/zernio-connect', [ZernioConnectController::class, 'start'])
+    ->name('tantra.zernio-connect');
+Route::middleware(['web', 'throttle:30,1'])
+    ->get('tantra/zernio-connect/back', [ZernioConnectController::class, 'back'])
+    ->name('tantra.zernio-connect.back');
 // tantra: One Content app PRD 4.1, the CRM Write media picker's signed "Design in Canva" link (CanvaLink).
 Route::middleware(['web', 'signed', 'throttle:20,1'])
     ->get('tantra/canva/start', CanvaStartController::class)

@@ -30,6 +30,9 @@ class Workspace extends Model
 
     protected $appends = ['has_logo', 'logo_url'];
 
+    // tantra: the workspace's Zernio profile id stays on the server.
+    protected $hidden = ['zernio_profile_id'];
+
     public function getHasLogoAttribute(): bool
     {
         return $this->getFirstMedia('logo') !== null;

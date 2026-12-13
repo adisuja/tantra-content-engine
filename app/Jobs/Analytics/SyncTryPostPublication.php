@@ -7,7 +7,9 @@ namespace App\Jobs\Analytics;
 use App\Actions\Analytics\QueuePublicationMetricsForPage;
 use App\Actions\Analytics\SyncTryPostPublication as SyncTryPostPublicationAction;
 use App\Dto\Analytics\TryPostPublicationIdentity;
+use App\Enums\SocialAccount\Platform;
 use App\Models\Post;
+use App\Tantra\Zernio\ZernioAccounts;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
@@ -29,6 +31,11 @@ class SyncTryPostPublication implements ShouldQueue
             ->find($this->postId);
 
         if (! $post || ! filled($post->platform_post_id)) {
+            return;
+        }
+
+        // tantra: a post on a channel connected through Zernio has no native numbers to read (Zernio analytics come later).
+        if (ZernioAccounts::managed($post->socialAccount) && $post->socialAccount->platform !== Platform::ZernioLinkedInPage) {
             return;
         }
 

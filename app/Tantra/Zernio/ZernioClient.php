@@ -119,6 +119,72 @@ class ZernioClient
     }
 
     /**
+     * The profile tagged with this externalId (one per Engine workspace, 'tce-<workspace id>'), or null.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function profileByExternalId(string $externalId): ?array
+    {
+        $found = collect((array) ($this->send('get', '/profiles?'.http_build_query(['externalId' => $externalId]))->json('profiles') ?? []))
+            ->first(fn ($p): bool => is_array($p) && ($p['externalId'] ?? null) === $externalId);
+
+        return is_array($found) ? $found : null;
+    }
+
+    /** POST /profiles {name, externalId}: 201 with `profile`, or 409 when the name or the externalId is taken. */
+    public function createProfile(string $name, string $externalId): Response
+    {
+        return $this->send('post', '/profiles', ['name' => $name, 'externalId' => $externalId], allowFailure: true);
+    }
+
+    /**
+     * The hosted connect link for one network into one profile, with Tantra's welcome screen. Zernio sends the
+     * person back to $redirectUrl with `connected`, `accountId` and `username`, or with `error`.
+     */
+    public function connectUrl(string $platform, string $profileId, string $redirectUrl): string
+    {
+        $query = array_filter([
+            'profileId' => $profileId,
+            'redirect_url' => $redirectUrl,
+            'welcome' => 'true',
+            'brandName' => 'Tantra',
+            'logoUrl' => config('tantra.zernio.logo_url'),
+        ], fn ($value): bool => filled($value));
+
+        $url = $this->send('get', '/connect/'.rawurlencode($platform).'?'.http_build_query($query))->json('authUrl');
+        if (! is_string($url) || ! str_starts_with($url, 'https://')) {
+            throw new PlatformUnavailableException('Zernio answered without a connect link.');
+        }
+
+        return $url;
+    }
+
+    /**
+     * Every account in one profile.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function accountsForProfile(string $profileId): array
+    {
+        return array_values(array_filter(
+            (array) ($this->send('get', '/accounts?'.http_build_query(['profileId' => $profileId]))->json('accounts') ?? []),
+            'is_array',
+        ));
+    }
+
+    /** DELETE /accounts/{id}: disconnects the account and stops its billing. A 404 means it is gone already. */
+    public function deleteAccount(string $accountId): Response
+    {
+        return $this->send('delete', '/accounts/'.rawurlencode($accountId), allowFailure: true);
+    }
+
+    /** Health of every account in one profile: can post, token valid, needs reconnect, issues. */
+    public function health(string $profileId): Response
+    {
+        return $this->send('get', '/accounts/health?'.http_build_query(['profileId' => $profileId]), allowFailure: true);
+    }
+
+    /**
      * @param  array<string, mixed>  $payload
      * @param  array<string, string>  $headers
      */
@@ -130,7 +196,7 @@ class ZernioClient
         }
 
         try {
-            $response = $this->request($key, $headers)->{$method}(rtrim((string) config('tantra.zernio.url'), '/').$path, $method === 'get' ? null : $payload);
+            $response = $this->request($key, $headers)->{$method}(rtrim((string) config('tantra.zernio.url'), '/').$path, in_array($method, ['get', 'delete'], true) ? null : $payload);
         } catch (ConnectionException $e) {
             throw new PlatformUnavailableException('Zernio is unreachable: '.$e->getMessage());
         }
