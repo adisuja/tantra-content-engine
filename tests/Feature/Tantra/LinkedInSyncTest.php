@@ -191,3 +191,19 @@ it('reads a photo and headline for a Unipile LinkedIn channel that has no matche
     Http::fake();
     $this->artisan('tantra:channel-profiles')->expectsOutputToContain('read 0')->assertSuccessful();
 });
+
+it('copies a directly connected LinkedIn channel photo to the channel address and borrows the headline of the same person', function () {
+    config(['filesystems.default' => 'local']);
+    Storage::fake('local');
+    $ws = Workspace::factory()->create(['account_id' => $this->adi->account_id, 'user_id' => $this->adi->id]);
+    Storage::put('social-accounts/own.jpg', base64_decode(LI_JPEG), 'public');
+    $direct = SocialAccount::factory()->create(['workspace_id' => $ws->id, 'platform' => Platform::LinkedIn, 'display_name' => 'Nelbin Joseph', 'avatar_url' => 'social-accounts/own.jpg', 'meta' => null]);
+    SocialAccount::factory()->create(['workspace_id' => $ws->id, 'platform' => Platform::UnipileLinkedIn, 'platform_user_id' => 'acc_n', 'display_name' => 'nelbin  joseph',
+        'meta' => ['linkedin_headline' => 'RevOps at Tantra', 'linkedin_profile_url' => 'https://www.linkedin.com/in/nelbin', 'linkedin_profile_state' => 'disconnected']]);
+
+    $this->artisan('tantra:channel-profiles', ['--force' => true])->assertSuccessful();
+
+    expect(Storage::exists("tantra/linkedin/{$direct->id}.jpg"))->toBeTrue()
+        ->and($direct->refresh()->meta['linkedin_headline'])->toBe('RevOps at Tantra')
+        ->and($direct->getRawOriginal('avatar_url'))->toBe('social-accounts/own.jpg');
+});
