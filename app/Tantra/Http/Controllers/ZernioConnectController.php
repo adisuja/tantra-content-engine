@@ -23,7 +23,7 @@ use Throwable;
  *
  *   GET tantra/zernio-connect       (signed, once, 10 minutes) makes sure the workspace has its Zernio profile, then leaves
  *                                   for Zernio's hosted connect screen with Tantra's welcome screen
- *   GET tantra/zernio-connect/back  (signed by this Engine, 30 minutes) where Zernio sends the person back: the account
+ *   GET tantra/zernio-connect/back  (?t=<token>, the details cached here for 30 minutes) where Zernio sends the person back: the account
  *                                   becomes the workspace's channel, then the person returns to the CRM with
  *                                   ?network=&result=connected|cancelled|failed&provider=zernio
  *
@@ -73,11 +73,18 @@ class ZernioConnectController extends Controller
 
     public function back(Request $request, ZernioClient $zernio): RedirectResponse
     {
-        $ignore = array_values(array_diff(array_keys($request->query()), ZernioConnectLink::SIGNED_BACK_KEYS));
-        abort_unless($request->hasValidSignatureWhileIgnoring($ignore), 403);
+        // Short links carry a cache token (X caps the OAuth state at 500 characters); older signed links still work.
+        if ($request->query->has('t')) {
+            $state = ZernioConnectLink::resolve($request->query('t'));
+            abort_if($state === null, 403);
+        } else {
+            $ignore = array_values(array_diff(array_keys($request->query()), ZernioConnectLink::SIGNED_BACK_KEYS));
+            abort_unless($request->hasValidSignatureWhileIgnoring($ignore), 403);
+            $state = ['w' => (string) $request->query('w'), 'network' => (string) $request->query('network'), 'return' => $request->query('return')];
+        }
 
-        $network = (string) $request->query('network');
-        $return = CrmConnectLink::safeReturn($request->query('return'));
+        $network = (string) $state['network'];
+        $return = CrmConnectLink::safeReturn($state['return']);
         abort_if($return === null || ! ZernioAccounts::isNetwork($network), 404);
         $result = fn (string $result): RedirectResponse => redirect()->away(CrmConnectLink::withResult($return, $network, $result).'&provider=zernio');
 
@@ -85,7 +92,7 @@ class ZernioConnectController extends Controller
             return $result(preg_match('/cancel|denied/i', (string) $request->query('error')) === 1 ? CrmConnectLink::CANCELLED : CrmConnectLink::FAILED);
         }
 
-        $workspace = Workspace::query()->find($request->query('w'));
+        $workspace = Workspace::query()->find($state['w']);
         $accountId = (string) $request->query('accountId');
         $profileId = $workspace instanceof Workspace ? (string) $workspace->getAttribute('zernio_profile_id') : '';
         $platform = ZernioAccounts::platformFor($network);

@@ -148,11 +148,18 @@ describe('connect', function () {
             parse_str((string) parse_url($r->url(), PHP_URL_QUERY), $q);
 
             return $q['profileId'] === 'prof_1' && $q['welcome'] === 'true' && $q['brandName'] === 'Tantra'
-                && str_starts_with($q['redirect_url'], route('tantra.zernio-connect.back')) && ! isset($q['logoUrl']);
+                && str_starts_with($q['redirect_url'], route('tantra.zernio-connect.back')) && ! isset($q['logoUrl'])
+                // X caps the OAuth state Zernio builds from redirect_url at 500 characters: keep the link short.
+                && strlen(rawurlencode($q['redirect_url'])) < 200;
         });
 
         // Once only.
         $this->get(znPath($url))->assertRedirect(ZN_RETURN.'?network=instagram&result=failed');
+    });
+
+    it('refuses a back link with an unknown or malformed token', function () {
+        $this->get(znPath(route('tantra.zernio-connect.back', ['t' => str_repeat('a', 40)])).'&connected=instagram&accountId=acc_ig_1')->assertForbidden();
+        $this->get(znPath(route('tantra.zernio-connect.back', ['t' => 'short'])))->assertForbidden();
     });
 
     it('finds a lost profile by its externalId instead of making another', function () {
@@ -225,11 +232,26 @@ describe('the way back', function () {
         $this->get(znPath($failed))->assertRedirect(ZN_RETURN.'?network=instagram&result=failed&provider=zernio');
     });
 
-    it('refuses a way back whose signed part was changed', function () {
+    it('refuses a way back whose token was changed, and ignores a network added to the link', function () {
         $back = ZernioConnectLink::back($this->team, 'instagram', ZN_RETURN);
+        $token = (string) str($back)->after('t=');
 
-        $this->get(str_replace('network=instagram', 'network=x', znPath($back)).'&accountId=acc_x_1')->assertForbidden();
+        $this->get(str_replace($token, strrev($token), znPath($back)).'&accountId=acc_x_1')->assertForbidden();
         expect(SocialAccount::query()->count())->toBe(0);
+
+        // The network comes from the cached state, not the query: an X account cannot be passed off as the Instagram one.
+        $this->get(znPath($back).'&network=x&connected=twitter&accountId=acc_x_1')
+            ->assertRedirect(ZN_RETURN.'?network=instagram&result=failed&provider=zernio');
+        expect(SocialAccount::query()->count())->toBe(0);
+    });
+
+    it('still accepts an older signed way back', function () {
+        $signed = \Illuminate\Support\Facades\URL::temporarySignedRoute('tantra.zernio-connect.back', now()->addMinutes(30), [
+            'w' => $this->team->id, 'network' => 'instagram', 'return' => ZN_RETURN,
+        ]);
+
+        $this->get(znPath($signed).'&error=access_denied')->assertRedirect(ZN_RETURN.'?network=instagram&result=cancelled&provider=zernio');
+        $this->get(str_replace('network=instagram', 'network=x', znPath($signed)).'&accountId=acc_x_1')->assertForbidden();
     });
 });
 
