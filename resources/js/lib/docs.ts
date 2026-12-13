@@ -22,10 +22,15 @@ const MEDIA_LIMITS_ANCHOR: Record<PlatformValue, string> = {
     [Platform.Discord]: 'discord',
     [Platform.Telegram]: 'telegram',
     [Platform.GoogleBusiness]: 'google-business-profile',
+    [Platform.Snapchat]: 'snapchat', // tantra:
+    [Platform.WhatsApp]: 'whatsapp', // tantra:
+    [Platform.Slack]: 'slack', // tantra:
+    [Platform.Reddit]: 'reddit', // tantra:
 };
 
 export const mediaLimitsDocsUrl = (platform: string): string => {
-    const anchor: string | undefined = MEDIA_LIMITS_ANCHOR[platform as PlatformValue];
+    const anchor: string | undefined =
+        MEDIA_LIMITS_ANCHOR[platform as PlatformValue];
 
     return `${DOCS_URL}/knowledge-base/media${anchor ? `#${anchor}` : ''}`;
 };

@@ -20,6 +20,11 @@ export const Platform = {
     ZernioLinkedInPage: 'zernio-linkedin-page',
     // tantra: a teammate's LinkedIn profile, published through Unipile
     UnipileLinkedIn: 'unipile-linkedin',
+    // tantra: networks only Zernio connects and publishes
+    Snapchat: 'snapchat',
+    WhatsApp: 'whatsapp',
+    Slack: 'slack',
+    Reddit: 'reddit',
 } as const;
 
 export type PlatformValue = (typeof Platform)[keyof typeof Platform];

@@ -597,6 +597,8 @@ class PublishToSocialPlatform implements ShouldBeUnique, ShouldQueue
             SocialPlatform::GoogleBusiness => app(GoogleBusinessPublisher::class),
             SocialPlatform::ZernioLinkedInPage => app(ZernioPublisher::class), // tantra:
             SocialPlatform::UnipileLinkedIn => app(UnipilePublisher::class), // tantra:
+            // tantra: networks only Zernio publishes.
+            SocialPlatform::Snapchat, SocialPlatform::WhatsApp, SocialPlatform::Slack, SocialPlatform::Reddit => app(ZernioPublisher::class),
         };
     }
 

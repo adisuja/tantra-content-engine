@@ -38,4 +38,16 @@
 @case('google_business')
 - Scannable local-business update with one call to action, no hashtags.
 @break
+@case('snapchat')
+- A Spotlight description under 160 characters, a few relevant hashtags at most.
+@break
+@case('whatsapp')
+- A short, personal message with one clear next step.
+@break
+@case('slack')
+- A team update: the point in the first line, short paragraphs.
+@break
+@case('reddit')
+- A specific title on the first line, then a useful, non-promotional body.
+@break
 @endswitch

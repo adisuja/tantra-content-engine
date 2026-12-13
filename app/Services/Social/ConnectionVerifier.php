@@ -235,6 +235,7 @@ class ConnectionVerifier
             Platform::GoogleBusiness => $this->verifyGoogleBusiness($account),
             Platform::ZernioLinkedInPage => ZernioVerifier::verify($account), // tantra:
             Platform::UnipileLinkedIn => UnipileVerifier::verify($account), // tantra:
+            Platform::Snapchat, Platform::WhatsApp, Platform::Slack, Platform::Reddit => ZernioVerifier::verify($account), // tantra:
         };
     }
 

@@ -967,6 +967,26 @@ return [
             'label' => 'Post',
             'description' => 'Appears on your Business Profile in Search and Maps',
         ],
+        'snapchat_story' => [
+            'label' => 'Story',
+            'description' => 'A snap in your Story for 24 hours, with no caption',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => 'A video in the public Spotlight feed',
+        ],
+        'whatsapp_message' => [
+            'label' => 'Message',
+            'description' => 'A message to the WhatsApp contacts of this number',
+        ],
+        'slack_message' => [
+            'label' => 'Message',
+            'description' => 'A message in the Slack channel you connected',
+        ],
+        'reddit_post' => [
+            'label' => 'Post',
+            'description' => 'A post in the subreddit; the first line is its title',
+        ],
     ],
 
     'platforms' => [

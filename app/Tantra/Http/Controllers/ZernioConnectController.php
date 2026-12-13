@@ -39,6 +39,11 @@ class ZernioConnectController extends Controller
         abort_if($return === null || ! ZernioAccounts::isNetwork($network), 404);
         $fail = fn (): RedirectResponse => redirect()->away(CrmConnectLink::withResult($return, $network, CrmConnectLink::FAILED));
 
+        // A network Zernio cannot connect now (Reddit, Snapchat) fails before Zernio's screen opens.
+        if (! ZernioAccounts::available($network)) {
+            return $fail();
+        }
+
         // Once only: a link copied out of the address bar cannot start another connection.
         if (! LinkSignIn::once($request, 'zernio-connect', CrmConnectLink::TTL_MINUTES)) {
             return $fail();

@@ -18,6 +18,10 @@ const PLATFORM_LOGOS: Record<string, string> = {
     telegram: '/images/accounts/telegram.png',
     discord: '/images/accounts/discord.png',
     google_business: '/images/accounts/google_business.png',
+    snapchat: '/images/accounts/snapchat.png', // tantra:
+    whatsapp: '/images/accounts/whatsapp.png', // tantra:
+    slack: '/images/accounts/slack.png', // tantra:
+    reddit: '/images/accounts/reddit.png', // tantra:
 };
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -38,6 +42,10 @@ const PLATFORM_LABELS: Record<string, string> = {
     telegram: 'Telegram',
     discord: 'Discord',
     google_business: 'Google Business Profile',
+    snapchat: 'Snapchat', // tantra:
+    whatsapp: 'WhatsApp', // tantra:
+    slack: 'Slack', // tantra:
+    reddit: 'Reddit', // tantra:
 };
 
 const PLATFORM_CONTENT_TYPES: Record<string, string[]> = {
@@ -62,6 +70,10 @@ const PLATFORM_CONTENT_TYPES: Record<string, string[]> = {
     telegram: ['telegram_post'],
     discord: ['discord_message'],
     google_business: ['google_business_post'],
+    snapchat: ['snapchat_story', 'snapchat_spotlight'], // tantra:
+    whatsapp: ['whatsapp_message'], // tantra:
+    slack: ['slack_message'], // tantra:
+    reddit: ['reddit_post'], // tantra:
 };
 
 const PLATFORM_CONTENT_TYPE_BADGES: Record<string, string[]> = {
@@ -73,6 +85,7 @@ const PLATFORM_CONTENT_TYPE_BADGES: Record<string, string[]> = {
     linkedin: ['linkedin_poll'], // tantra:
     'linkedin-page': ['linkedin_page_poll'], // tantra:
     youtube: ['youtube_video'], // tantra:
+    snapchat: ['snapchat_spotlight'], // tantra:
 };
 
 export interface ContentTypeOption {
@@ -87,7 +100,8 @@ export const getPlatformLogo = (platform: string): string =>
 export const getPlatformLabel = (platform: string): string =>
     PLATFORM_LABELS[platform] ?? platform;
 
-const translationKeyFor = (contentType: string): string => `posts.content_types.${contentType}.label`;
+const translationKeyFor = (contentType: string): string =>
+    `posts.content_types.${contentType}.label`;
 
 export const getContentTypeOptions = (platform: string): ContentTypeOption[] =>
     (PLATFORM_CONTENT_TYPES[platform] ?? []).map((value) => ({

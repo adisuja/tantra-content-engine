@@ -208,8 +208,18 @@ class CrmPublishController extends Controller
             return $this->refuse(422, 'invalid_return', 'The return URL must be the invite page of the Tantra app.');
         }
 
-        // Zernio connections PRD P1: every network but LinkedIn profiles, Bluesky and Mastodon connects through Zernio when
-        // it is set up here, unless the CRM asks for the native app (the main team's switch).
+        // Zernio connections PRD P1: every network but LinkedIn profiles and Mastodon connects through Zernio when it is set
+        // up here, unless the CRM asks for the native app (the main team's switch). New networks lane: Snapchat, WhatsApp,
+        // Slack and Reddit have no native app, so they connect through Zernio or not at all; Telegram, Discord and Bluesky
+        // connect either way.
+        $platform = ZernioAccounts::platformFor($data['network']);
+        if ($platform?->isZernioOnly() && ($data['provider'] ?? null) === 'native') {
+            return $this->refuse(422, 'no_native_app', $platform->label().' connects through Zernio only.');
+        }
+        if (ZernioAccounts::isNetwork($data['network']) && ZernioClient::configured() && ($data['provider'] ?? null) !== 'native'
+            && ! ZernioAccounts::available($data['network'])) {
+            return $this->refuse(409, 'network_unavailable', ($platform?->label() ?? $data['network']).' cannot be connected through Zernio right now.');
+        }
         $viaZernio = ($data['provider'] ?? null) !== 'native' && ZernioClient::configured() && ZernioAccounts::isNetwork($data['network']);
         $route = $viaZernio ? null : CrmConnectLink::startRoute($data['network']);
         if (! $viaZernio && $route === null) {

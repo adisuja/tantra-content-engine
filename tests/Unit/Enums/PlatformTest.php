@@ -191,6 +191,10 @@ test('allQueues lists every platform publishing queue in enum order', function (
         'social-google_business',
         'social-zernio-linkedin-page', // tantra:
         'social-unipile-linkedin', // tantra:
+        'social-snapchat', // tantra: Zernio new networks
+        'social-whatsapp',
+        'social-slack',
+        'social-reddit',
     ])->and(Platform::allQueues())->toHaveCount(count(Platform::cases()));
 });
 

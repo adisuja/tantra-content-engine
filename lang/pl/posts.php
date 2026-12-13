@@ -967,6 +967,26 @@ return [
             'label' => 'Post',
             'description' => 'Pojawia się w twoim Profilu Biznesowym w Wyszukiwaniu i Mapach',
         ],
+        'snapchat_story' => [
+            'label' => 'Relacja',
+            'description' => 'Snap w Twojej relacji przez 24 godziny, bez podpisu',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => 'Film w publicznym kanale Spotlight',
+        ],
+        'whatsapp_message' => [
+            'label' => 'Wiadomość',
+            'description' => 'Wiadomość do kontaktów WhatsApp tego numeru',
+        ],
+        'slack_message' => [
+            'label' => 'Wiadomość',
+            'description' => 'Wiadomość na połączonym kanale Slack',
+        ],
+        'reddit_post' => [
+            'label' => 'Post',
+            'description' => 'Post w subreddicie; pierwsza linia to tytuł',
+        ],
     ],
 
     'platforms' => [

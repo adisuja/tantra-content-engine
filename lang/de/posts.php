@@ -967,6 +967,26 @@ return [
             'label' => 'Beitrag',
             'description' => 'Wird in deinem Geschäftsprofil in Suche und Karten angezeigt',
         ],
+        'snapchat_story' => [
+            'label' => 'Story',
+            'description' => 'Ein Snap in deiner Story für 24 Stunden, ohne Text',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => 'Ein Video im öffentlichen Spotlight-Feed',
+        ],
+        'whatsapp_message' => [
+            'label' => 'Nachricht',
+            'description' => 'Eine Nachricht an die WhatsApp-Kontakte dieser Nummer',
+        ],
+        'slack_message' => [
+            'label' => 'Nachricht',
+            'description' => 'Eine Nachricht im verbundenen Slack-Kanal',
+        ],
+        'reddit_post' => [
+            'label' => 'Beitrag',
+            'description' => 'Ein Beitrag im Subreddit; die erste Zeile ist der Titel',
+        ],
     ],
 
     'platforms' => [

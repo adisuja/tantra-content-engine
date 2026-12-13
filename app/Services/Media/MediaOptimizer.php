@@ -317,6 +317,13 @@ class MediaOptimizer
                 'format' => 'image/jpeg',
                 'quality' => 100,
             ],
+            // tantra: networks only Zernio publishes (docs.zernio.com/platforms/<network>/media).
+            Platform::Snapchat, Platform::Reddit, Platform::Slack, Platform::WhatsApp => [
+                'max_width' => 2048,
+                'max_size' => 5 * 1024 * 1024,
+                'format' => 'image/jpeg',
+                'quality' => 100,
+            ],
         };
     }
 }

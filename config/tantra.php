@@ -74,6 +74,9 @@ return [
         'logo_url' => env('ZERNIO_CONNECT_LOGO_URL'),
         // Zernio P3: channels connected through Zernio get their Insights numbers from Zernio's analytics.
         'analytics' => (bool) env('ZERNIO_ANALYTICS', true),
+        // Networks Zernio wires up but cannot connect now, comma separated: Reddit blocked third-party apps and Snap
+        // has not approved Zernio's app (docs.zernio.com, 2026-12-13). Drop one from the list once Zernio offers it.
+        'unavailable' => env('ZERNIO_UNAVAILABLE_NETWORKS', 'reddit,snapchat'),
     ],
 
     // Team engagement through Unipile V2 (PRD 10.5). Off until Adi turns it on.

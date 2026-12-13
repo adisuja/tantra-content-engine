@@ -18,7 +18,8 @@ use Illuminate\Http\Client\Response;
 /**
  * tantra: publishes a post through Zernio (PRD 10.4): the Tantra LinkedIn page, and since the Zernio connections PRD
  * (2026-12-13, P1) every channel connected through Zernio (X, Facebook, Instagram, Threads, TikTok, YouTube,
- * Pinterest, LinkedIn pages, Google Business).
+ * Pinterest, LinkedIn pages, Google Business), and since the new networks lane Snapchat, Slack, Telegram, Discord,
+ * Bluesky and Reddit (WhatsApp connects for the inbox only).
  *
  * TryPost's scheduler owns the timing, so every post goes out with
  * `publishNow`. A Zernio post is created at most once per Engine post: the
@@ -42,6 +43,12 @@ class ZernioPublisher
 
         if (filled($stored)) {
             return $this->resume($post, (string) $stored);
+        }
+
+        // New networks lane: Zernio connects WhatsApp for the inbox but publishes no posts to it.
+        $platform = $post->platform ?? $post->socialAccount?->platform;
+        if ($platform !== null && ! ZernioAccounts::publishes($platform)) {
+            throw new ZernioPublishException('Zernio: '.$platform->label().' takes messages and broadcasts, not posts.', ErrorCategory::ContentPolicy);
         }
 
         $response = $this->zernio->createPost($this->payload($post), 'tantra-'.$post->id);
@@ -200,6 +207,22 @@ class ZernioPublisher
             'youtube' => [
                 'firstComment' => $firstComment,
                 'title' => YouTubeMetadata::title($post->meta, (string) $post->content),
+            ],
+            // New networks lane (docs.zernio.com/platforms/<network>/posts).
+            'snapchat' => [
+                'contentType' => $post->content_type === ContentType::SnapchatSpotlight ? 'spotlight' : 'story',
+            ],
+            // ContentSanitizer writes Telegram text as Telegram HTML.
+            'telegram' => ['parseMode' => 'HTML'],
+            'discord' => [
+                // The channel the composer picked, else the one chosen on Zernio's connect screen.
+                'channelId' => data_get($post->meta, 'channel_id') ?? data_get($account?->meta, 'zernio_channel_id'),
+            ],
+            'reddit' => [
+                // Without a subreddit Zernio posts to the account's default one; the first line of content is the title.
+                'subreddit' => data_get($post->meta, 'subreddit') ?? data_get($account?->meta, 'default_subreddit'),
+                'title' => filled(data_get($post->meta, 'title')) ? mb_substr((string) data_get($post->meta, 'title'), 0, 300) : null,
+                'url' => data_get($post->meta, 'link'),
             ],
             'pinterest' => [
                 // The board the native Pinterest flow uses: the post's own, else the channel's default.

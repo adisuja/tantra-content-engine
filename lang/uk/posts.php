@@ -967,6 +967,26 @@ return [
             'label' => 'Публікація',
             'description' => 'Відображається у вашому Профілі компанії в Пошуку та Картах',
         ],
+        'snapchat_story' => [
+            'label' => 'Історія',
+            'description' => 'Снап у вашій історії на 24 години, без підпису',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => 'Відео в публічній стрічці Spotlight',
+        ],
+        'whatsapp_message' => [
+            'label' => 'Повідомлення',
+            'description' => 'Повідомлення контактам WhatsApp цього номера',
+        ],
+        'slack_message' => [
+            'label' => 'Повідомлення',
+            'description' => 'Повідомлення в підключеному каналі Slack',
+        ],
+        'reddit_post' => [
+            'label' => 'Допис',
+            'description' => 'Допис у сабреддіті, перший рядок стане заголовком',
+        ],
     ],
 
     'platforms' => [

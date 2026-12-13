@@ -967,6 +967,26 @@ return [
             'label' => '帖子',
             'description' => '在搜索和地图中显示在您的商业资料中',
         ],
+        'snapchat_story' => [
+            'label' => '快拍',
+            'description' => '在你的快拍中显示 24 小时，不带文字',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => '公开 Spotlight 信息流中的视频',
+        ],
+        'whatsapp_message' => [
+            'label' => '消息',
+            'description' => '发送给此号码 WhatsApp 联系人的消息',
+        ],
+        'slack_message' => [
+            'label' => '消息',
+            'description' => '发送到已连接 Slack 频道的消息',
+        ],
+        'reddit_post' => [
+            'label' => '帖子',
+            'description' => '子版块中的帖子，第一行是标题',
+        ],
     ],
 
     'platforms' => [

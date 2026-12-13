@@ -59,6 +59,7 @@ class SocialConnectionController extends Controller
             Platform::GoogleBusiness => GoogleBusinessController::class,
             // tantra: Zernio channels are linked with tantra:zernio-connect, never through OAuth.
             Platform::LinkedInPage, Platform::Telegram, Platform::ZernioLinkedInPage, Platform::UnipileLinkedIn => abort(SymfonyResponse::HTTP_NOT_FOUND),
+            Platform::Snapchat, Platform::WhatsApp, Platform::Slack, Platform::Reddit => abort(SymfonyResponse::HTTP_NOT_FOUND),
         });
     }
 }

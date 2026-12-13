@@ -34,6 +34,11 @@ enum Platform: string
     case ZernioLinkedInPage = 'zernio-linkedin-page';
     // tantra: a teammate's LinkedIn profile connected in Tantra's Unipile, published through Unipile (Adi, 2026-11-13).
     case UnipileLinkedIn = 'unipile-linkedin';
+    // tantra: networks only Zernio connects and publishes (Zernio connections PRD, new networks lane).
+    case Snapchat = 'snapchat';
+    case WhatsApp = 'whatsapp';
+    case Slack = 'slack';
+    case Reddit = 'reddit';
 
     public function network(): string
     {
@@ -57,6 +62,7 @@ enum Platform: string
             // collectors in app/Tantra/Analytics/Collectors (PRD 25.7).
             self::LinkedInPage, self::Telegram,
             self::Discord, self::GoogleBusiness => false,
+            self::Snapchat, self::WhatsApp, self::Slack, self::Reddit => false, // tantra: Zernio analytics come later
             default => true,
         };
     }
@@ -109,6 +115,10 @@ enum Platform: string
             self::GoogleBusiness => 'Google Business Profile',
             self::ZernioLinkedInPage => 'LinkedIn Page',
             self::UnipileLinkedIn => 'LinkedIn',
+            self::Snapchat => 'Snapchat',
+            self::WhatsApp => 'WhatsApp',
+            self::Slack => 'Slack',
+            self::Reddit => 'Reddit',
         };
     }
 
@@ -117,7 +127,7 @@ enum Platform: string
     {
         return match ($this) {
             self::LinkedInPage, self::ZernioLinkedInPage, self::Facebook => IdentityType::Page,
-            self::YouTube, self::Telegram => IdentityType::Channel,
+            self::YouTube, self::Telegram, self::Slack => IdentityType::Channel,
             self::GoogleBusiness => IdentityType::Location,
             self::Discord => IdentityType::Server,
             default => IdentityType::Profile,
@@ -141,6 +151,10 @@ enum Platform: string
             self::Telegram => '#26A5E4',
             self::Discord => '#5865F2',
             self::GoogleBusiness => '#4285F4',
+            self::Snapchat => '#FFFC00',
+            self::WhatsApp => '#25D366',
+            self::Slack => '#4A154B',
+            self::Reddit => '#FF4500',
         };
     }
 
@@ -160,6 +174,10 @@ enum Platform: string
             self::Telegram => [MediaType::Image, MediaType::Video],
             self::Discord => [MediaType::Image, MediaType::Video],
             self::GoogleBusiness => [MediaType::Image],
+            self::Snapchat => [MediaType::Image, MediaType::Video],
+            self::WhatsApp => [MediaType::Image, MediaType::Video],
+            self::Slack => [MediaType::Image, MediaType::Video],
+            self::Reddit => [MediaType::Image, MediaType::Video],
         };
     }
 
@@ -180,6 +198,10 @@ enum Platform: string
             self::Telegram => 10,
             self::Discord => 10,
             self::GoogleBusiness => 1,
+            self::Snapchat => 1, // one image or video, no albums
+            self::WhatsApp => 1,
+            self::Slack => 10,
+            self::Reddit => 20, // a gallery takes 2 to 20
         };
     }
 
@@ -204,6 +226,7 @@ enum Platform: string
             self::Pinterest => 500,
             self::Discord => 1024,
             self::TikTok, self::YouTube, self::Telegram, self::GoogleBusiness, self::ZernioLinkedInPage, self::UnipileLinkedIn => null,
+            self::Snapchat, self::WhatsApp, self::Slack, self::Reddit => null, // tantra: Zernio takes no alt text for these
         };
     }
 
@@ -237,6 +260,10 @@ enum Platform: string
      *  - Telegram: 4096 for a text message (media captions are capped at 1024,
      *    handled in the publisher by sending long text as its own message)
      *  - Google Business Profile Local Post `summary`: 1500
+     *  - tantra, through Zernio (docs.zernio.com/platforms/<network>):
+     *    Snapchat 160 (a Spotlight description; a Story carries no text),
+     *    WhatsApp 4096 (a text message), Slack 40000 (Slack cuts it silently
+     *    past that), Reddit 40000 (the body; the first line is the title)
      */
     public function maxContentLength(): int
     {
@@ -254,6 +281,10 @@ enum Platform: string
             self::Telegram => 4096,
             self::Discord => 2000,
             self::GoogleBusiness => 1500,
+            self::Snapchat => 160,
+            self::WhatsApp => 4096,
+            self::Slack => 40000,
+            self::Reddit => 40000,
         };
     }
 
@@ -322,6 +353,12 @@ enum Platform: string
             // Google Business Profile — image does most of the work, keep the
             // summary tight and scannable
             self::GoogleBusiness => 300,
+            // tantra: Snapchat Spotlight descriptions stay under 160
+            self::Snapchat => 120,
+            // tantra: chat channels read like a short update
+            self::WhatsApp, self::Slack => 400,
+            // tantra: a Reddit post is a title line and a useful body
+            self::Reddit => 1200,
         };
     }
 
@@ -348,6 +385,7 @@ enum Platform: string
             self::GoogleBusiness => ['https://www.googleapis.com/auth/business.manage'],
             // Zernio holds the LinkedIn grant; the Engine only has Tantra's Zernio key.
             self::ZernioLinkedInPage, self::UnipileLinkedIn => [], // tantra: Unipile holds the session
+            self::Snapchat, self::WhatsApp, self::Slack, self::Reddit => [], // tantra: Zernio holds the grant
         };
     }
 
@@ -357,7 +395,8 @@ enum Platform: string
      */
     public function acceptsRepurposeDestination(): bool
     {
-        return $this !== self::GoogleBusiness;
+        // tantra: Zernio publishes no posts to WhatsApp (messages and broadcasts only).
+        return $this !== self::GoogleBusiness && $this !== self::WhatsApp;
     }
 
     public function supportsTextOnly(): bool
@@ -376,6 +415,8 @@ enum Platform: string
             self::Telegram => true,
             self::Discord => true,
             self::GoogleBusiness => true,
+            self::Snapchat => false, // every snap needs one image or video
+            self::WhatsApp, self::Slack, self::Reddit => true,
         };
     }
 
@@ -522,8 +563,18 @@ enum Platform: string
                 self::GoogleBusiness => 'GOOGLE_BUSINESS_ENABLED',
                 self::ZernioLinkedInPage => 'ZERNIO_ENABLED',
                 self::UnipileLinkedIn => 'UNIPILE_ENABLED',
+                self::Snapchat, self::WhatsApp, self::Slack, self::Reddit => 'ZERNIO_ENABLED',
             }, true),
         );
+    }
+
+    /**
+     * tantra: networks that have no app of their own here: Zernio connects them (from the CRM's Content > Channels)
+     * and publishes them. Telegram, Discord and Bluesky connect either way.
+     */
+    public function isZernioOnly(): bool
+    {
+        return in_array($this, [self::Snapchat, self::WhatsApp, self::Slack, self::Reddit], true);
     }
 
     /**
@@ -537,6 +588,8 @@ enum Platform: string
     {
         return match ($this) {
             self::LinkedInPage, self::InstagramFacebook, self::ZernioLinkedInPage, self::UnipileLinkedIn => false,
+            // tantra: no OAuth app here; the CRM's Content > Channels connects them through Zernio.
+            self::Snapchat, self::WhatsApp, self::Slack, self::Reddit => false,
             // tantra: every network gets its card, set up or not; an unready one
             // opens a "Needs setup" step (PRD prd-engine-all-channels.md, D1).
             default => ChannelApps::enforced() || $this->isReadyToConnect(),
@@ -657,6 +710,9 @@ enum Platform: string
             'telegram' => [[1, 2, 3, 4, 5, 6, 0], [9, 12, 18, 20]],
             'discord' => [[5, 6, 0, 4, 3, 2, 1], [18, 20, 15, 21]],
             'google_business' => [[1, 2, 3, 4, 5, 6, 0], [9, 11, 14, 16]],
+            'snapchat' => [[5, 6, 0, 4, 3, 2, 1], [19, 21, 12, 16]],
+            'whatsapp', 'slack' => [[1, 2, 3, 4, 5, 6, 0], [9, 11, 14, 16]],
+            'reddit' => [[1, 2, 3, 4, 0, 6, 5], [8, 12, 17, 20]],
             default => [[2, 3, 4, 1, 5, 6, 0], [9, 12, 15, 18]],
         };
 
