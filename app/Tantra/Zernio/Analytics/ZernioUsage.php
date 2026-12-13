@@ -47,7 +47,7 @@ final class ZernioUsage
     /** @return Collection<int, object> rows not yet sent to the CRM, oldest first */
     public static function unreported(int $limit = 500): Collection
     {
-        return DB::table(self::TABLE)->whereNull('reported_at')->orderBy('created_at')->limit($limit)->get();
+        return DB::table(self::TABLE)->whereNull('reported_at')->orderBy('created_at')->orderBy('day')->orderBy('id')->limit($limit)->get();
     }
 
     /** @param list<string> $ids */
