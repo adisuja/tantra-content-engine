@@ -60,7 +60,54 @@ final class ChannelProfiles
             };
         }
 
+        foreach (SocialAccount::query()->where('platform', Platform::LinkedIn)->orderBy('created_at')->get() as $channel) {
+            if ($channelId !== null && $channel->id !== $channelId) {
+                continue;
+            }
+            try {
+                if (self::direct($channel)) {
+                    $out['photos']++;
+                    $out['read']++;
+                }
+            } catch (Throwable $e) {
+                report($e);
+                $out['failed']++;
+            }
+        }
+
         return $out;
+    }
+
+    /**
+     * A directly connected (OAuth) LinkedIn channel has no Unipile account to read: its photo is the one stored when it
+     * connected, copied to tantra/linkedin/{channel id}.jpg so every channel's photo lives at the same address, and its
+     * headline comes from the Unipile channel of the same person when there is one.
+     */
+    public static function direct(SocialAccount $channel): bool
+    {
+        $path = self::path($channel);
+        $meta = (array) ($channel->meta ?? []);
+        $changed = false;
+
+        $own = $channel->getRawOriginal('avatar_url');
+        if (filled($own) && $own !== $path && ! Storage::exists($path) && Storage::exists($own)) {
+            Storage::put($path, (string) Storage::get($own), 'public');
+            $changed = true;
+        }
+
+        if (blank($meta['linkedin_headline'] ?? null) && filled($channel->display_name)) {
+            $name = Str::of($channel->display_name)->lower()->squish()->value();
+            $twin = SocialAccount::query()->where('platform', Platform::UnipileLinkedIn)->get()
+                ->first(fn (SocialAccount $c): bool => Str::of($c->display_name)->lower()->squish()->value() === $name && filled(data_get($c->meta, 'linkedin_headline')));
+            if ($twin !== null) {
+                $meta['linkedin_headline'] = data_get($twin->meta, 'linkedin_headline');
+                $meta['linkedin_profile_url'] ??= data_get($twin->meta, 'linkedin_profile_url');
+                $channel->forceFill(['meta' => array_filter($meta, fn ($v): bool => $v !== null)])->save();
+                $changed = true;
+            }
+        }
+
+        return $changed;
     }
 
     /** No headline or no photo of its own yet, or not read for a day. */
