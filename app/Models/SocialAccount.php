@@ -21,6 +21,7 @@ use App\Observers\ComposerVersionObserver;
 use App\Observers\SocialAccountObserver;
 use App\Support\GoogleBusinessResourceName;
 use App\Support\Timezone;
+use App\Tantra\Zernio\Analytics\ZernioAnalytics;
 use Database\Factories\SocialAccountFactory;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
@@ -645,10 +646,15 @@ class SocialAccount extends Model
 
     /**
      * tantra: leaves out channels connected through Zernio (meta via = zernio), except the Zernio LinkedIn page, whose
-     * numbers the Tantra collectors read already. Zernio analytics for the other networks come in a later phase.
+     * numbers the Tantra collectors read already. With Zernio analytics on (P3, tantra.zernio.analytics) nothing is left
+     * out: app/Tantra/Zernio/Analytics reads them.
      */
     public function scopeWithoutZernioNetworks(Builder $query): Builder
     {
+        if (ZernioAnalytics::enabled()) {
+            return $query;
+        }
+
         return $query->where(fn (Builder $q): Builder => $q->where('platform', SocialPlatform::ZernioLinkedInPage)
             ->orWhereNull('meta->via')
             ->orWhere('meta->via', '!=', 'zernio'));

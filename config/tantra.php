@@ -72,6 +72,8 @@ return [
         'max_accounts' => 2,
         // The logo on Zernio's hosted connect screen ("Tantra wants to connect to your Instagram"). Left out when empty.
         'logo_url' => env('ZERNIO_CONNECT_LOGO_URL'),
+        // Zernio P3: channels connected through Zernio get their Insights numbers from Zernio's analytics.
+        'analytics' => (bool) env('ZERNIO_ANALYTICS', true),
     ],
 
     // Team engagement through Unipile V2 (PRD 10.5). Off until Adi turns it on.

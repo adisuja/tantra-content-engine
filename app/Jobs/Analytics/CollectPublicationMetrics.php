@@ -18,6 +18,8 @@ use App\Services\Analytics\Collectors\Metrics\TikTokPublicationMetricsCollector;
 use App\Support\Analytics\AnalyticsJobLog;
 use App\Support\Analytics\AnalyticsRateLimits;
 use App\Support\Analytics\SyncCadence;
+use App\Tantra\Zernio\Analytics\ZernioAnalytics;
+use App\Tantra\Zernio\Analytics\ZernioMetricsCollector;
 use Carbon\CarbonImmutable;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -112,7 +114,8 @@ class CollectPublicationMetrics implements ShouldQueue
         $readStartedAt = CarbonImmutable::now('UTC')->startOfSecond();
 
         try {
-            $collector = $collectors->for($publication->platform);
+            // tantra: a channel connected through Zernio is read from Zernio's analytics (Zernio P3).
+            $collector = ZernioAnalytics::handles($channel) ? app(ZernioMetricsCollector::class) : $collectors->for($publication->platform);
 
             if ($collector instanceof TikTokPublicationMetricsCollector
                 && ! ctype_digit($publication->remote_id)
