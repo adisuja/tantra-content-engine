@@ -12,6 +12,7 @@ use App\Models\Workspace;
 use App\Support\PostingSchedule;
 use App\Tantra\Ai\AiConnector;
 use App\Tantra\Boost\MemberProfile;
+use App\Tantra\LinkedIn\ChannelProfiles;
 use App\Tantra\Unipile\UnipileClient;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -207,8 +208,12 @@ final class TeamChannels
                 'profile_url' => $profile?->linkedin_profile_url ?: ($meta['profile_url'] ?? null),
             ], fn ($v): bool => $v !== null),
         ];
-        if ($profile?->linkedin_picture_path) {
+        // A channel with a photo of its own (tantra/linkedin/{channel id}.jpg, ChannelProfiles) keeps it.
+        if ($profile?->linkedin_picture_path && $channel->getRawOriginal('avatar_url') !== ChannelProfiles::path($channel)) {
             $fill['avatar_url'] = $profile->linkedin_picture_path; // a storage path: the model turns it into a URL
+        }
+        if ($status === Status::Connected && data_get($fill['meta'], 'linkedin_profile_state') === 'disconnected') {
+            $fill['meta']['linkedin_profile_state'] = 'connected';
         }
         if ($status === Status::Disconnected && $channel->status !== Status::Disconnected) {
             $fill['disconnected_at'] = now();

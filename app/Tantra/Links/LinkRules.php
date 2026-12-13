@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tantra\Links;
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /**
@@ -11,10 +12,10 @@ use Illuminate\Support\Str;
  *
  * Every link in a piece becomes a CRM short link for that piece, person,
  * platform and placement, with utm_source=<platform>, utm_medium=<post |
- * comment | carousel | giveaway>, utm_campaign=enterprise-webinar and
- * utm_content=<code>, where the code is <key>-<short-slug>. A link in a
+ * comment | carousel | giveaway>, utm_campaign=content and
+ * utm_content=<code>, where the code is <initials>-<topic word><n>, at most 10 characters. A link in a
  * LinkedIn post body that shows a preview card keeps the full jointantra.com
- * UTM link instead, until the CRM can preview go.usetantra.com.
+ * UTM link instead, until the CRM can preview its short links.
  */
 final class LinkRules
 {
@@ -29,7 +30,7 @@ final class LinkRules
         'about-workshop', 'about-consultation', 'role-workshop', 'role-consultation'];
 
     private const STOP_WORDS = ['a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'on', 'for', 'from', 'with', 'by',
-        'vs', 'your', 'you', 'is', 'are', 'every', 'one', 'what', 'how', 'why', 'that', 'this', 'it', 'at', 'after'];
+        'vs', 'your', 'you', 'our', 'we', 'my', 'i', 'me', 'is', 'are', 'every', 'one', 'what', 'how', 'why', 'that', 'this', 'it', 'at', 'after'];
 
     /** Platform as the CRM channel and utm_source: every LinkedIn variant is linkedin, every Instagram variant instagram. */
     public static function platform(string $platform): string
@@ -99,7 +100,7 @@ final class LinkRules
     public static function needsTracking(string $url, callable $isOurFullLink): bool
     {
         $host = self::host($url);
-        if ($host === '' || in_array($host, self::config('skip_hosts', []), true)) {
+        if ($host === '' || in_array($host, self::shortHosts(), true)) {
             return false;
         }
         // A media or app link the Engine itself hosts is never content.
@@ -109,6 +110,44 @@ final class LinkRules
 
         // A full jointantra.com UTM link we wrote for a LinkedIn preview card is already tracked.
         return ! (self::isOrganic($url) && $isOurFullLink(self::query($url)['utm_content'] ?? null));
+    }
+
+    /** @var list<string> Short link hosts seen in this process (a CRM answer), on top of the config and the saved links. */
+    private static array $learnedHosts = [];
+
+    /**
+     * Every host that is already a short link: the configured ones, any host the CRM returned in a short_url
+     * (remembered now and read back from the saved links), so a CRM short link is never wrapped twice.
+     *
+     * @return list<string>
+     */
+    public static function shortHosts(): array
+    {
+        $saved = [];
+        try {
+            $saved = Cache::remember('tantra:links:short-hosts', 600, fn (): array => TrackedLink::query()
+                ->whereNotNull('short_url')->where('shortened', true)->distinct()->limit(50)->pluck('short_url')
+                ->map(fn (string $u): string => self::host($u))->filter()->unique()->values()->all());
+        } catch (\Throwable) {
+            // no database (pure use): the configured hosts are enough
+        }
+
+        return array_values(array_unique([
+            ...array_map('strtolower', (array) self::config('skip_hosts', [])),
+            ...array_map('strtolower', (array) self::config('short_hosts', [])),
+            ...$saved,
+            ...self::$learnedHosts,
+        ]));
+    }
+
+    /** Remembers the host of a short_url the CRM just returned. */
+    public static function learnShortHost(string $shortUrl): void
+    {
+        $host = self::host($shortUrl);
+        if ($host !== '' && ! in_array($host, self::$learnedHosts, true)) {
+            self::$learnedHosts[] = $host;
+            Cache::forget('tantra:links:short-hosts');
+        }
     }
 
     public static function isOrganic(string $url): bool
@@ -168,24 +207,69 @@ final class LinkRules
         return $slug !== '' ? $slug : 'piece';
     }
 
+    /** Longest short code: the CRM shows it in the link, so it stays tiny and branded. */
+    public const CODE_MAX = 10;
+
     /**
-     * <key>-<slug>[-<platform tag>]-<medium>, 3 to 40 characters, never one of
-     * the profile codes. $n > 1 adds a counter for a code already taken.
+     * <author initials>-<one topic word><n>, at most 10 characters, lowercase, e.g. nj-workshop or nj-works2.
+     * $n > 1 adds a counter for a code already taken (the word gets shorter so the whole code stays within 10).
+     * Never one of the profile codes; a random 6 character code when the piece gives nothing usable.
+     * $placement, $medium and $platform no longer shape the code (the CRM keeps them on the link).
      */
     public static function code(string $memberKey, string $pieceName, string $platform, string $placement, string $medium, int $n = 1): string
     {
-        $key = Str::slug($memberKey) ?: 'team';
-        $tag = self::platformTag($platform);
-        $where = $placement === $medium || in_array($placement, ['post', 'comment'], true) ? $medium : $placement;
-        $tail = implode('-', array_filter([$tag, Str::slug($where), $n > 1 ? (string) $n : '']));
-        $room = 40 - strlen($key) - strlen($tail) - 2;
-        $slug = rtrim(substr(self::slug($pieceName), 0, max(3, $room)), '-');
-        $code = trim(preg_replace('/-+/', '-', "{$key}-{$slug}-{$tail}") ?? '', '-');
-        if (in_array(Str::after($code, $key.'-'), self::RESERVED_SUFFIXES, true)) {
-            $code .= '-x';
+        $initials = self::initials($memberKey);
+        $word = self::topicWord($pieceName);
+        if ($word === '') {
+            return self::randomCode($memberKey.'|'.$pieceName.'|'.$placement.'|'.$platform.'|'.$n);
+        }
+        $counter = $n > 1 ? (string) $n : '';
+        $room = self::CODE_MAX - strlen($initials) - 1 - strlen($counter);
+        $word = substr($word, 0, max(1, $room));
+        if (in_array($word.$counter, self::RESERVED_SUFFIXES, true)) {
+            $word = substr($word, 0, max(1, $room - 1)).'x';
         }
 
-        return substr($code, 0, 40);
+        return $initials.'-'.$word.$counter;
+    }
+
+    /** Two or three lowercase letters for the author: the initials of a multi-word key, a configured pair, else the first two letters. */
+    public static function initials(string $memberKey): string
+    {
+        $key = Str::slug($memberKey) ?: 'team';
+        $configured = strtolower((string) (self::config('author_initials', [])[$key] ?? ''));
+        if (preg_match('/^[a-z0-9]{2,3}$/', $configured) === 1) {
+            return $configured;
+        }
+        $words = array_values(array_filter(explode('-', $key), fn (string $w): bool => $w !== ''));
+        if (count($words) >= 2) {
+            return substr(implode('', array_map(fn (string $w): string => $w[0], $words)), 0, 3);
+        }
+
+        return substr(preg_replace('/[^a-z0-9]/', '', $key) ?? '', 0, 2) ?: 'tm';
+    }
+
+    /** The first meaningful word of a piece name, letters and digits only. */
+    public static function topicWord(string $pieceName): string
+    {
+        foreach (explode('-', Str::slug(Str::ascii($pieceName))) as $w) {
+            if (strlen($w) >= 2 && ! in_array($w, self::STOP_WORDS, true)) {
+                return $w;
+            }
+        }
+
+        return '';
+    }
+
+    private static function randomCode(string $seed): string
+    {
+        $alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+        $out = '';
+        for ($i = 0; $i < 6; $i++) {
+            $out .= $alphabet[random_int(0, 35)];
+        }
+
+        return $out;
     }
 
     /** @return array<string, string> */
@@ -194,7 +278,7 @@ final class LinkRules
         return [
             'utm_source' => self::platform($platform),
             'utm_medium' => $medium,
-            'utm_campaign' => (string) self::config('utm_campaign', 'enterprise-webinar'),
+            'utm_campaign' => (string) self::config('utm_campaign', 'content'),
             'utm_content' => $code,
         ];
     }
