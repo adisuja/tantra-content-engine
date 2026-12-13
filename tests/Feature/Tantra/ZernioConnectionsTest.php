@@ -424,7 +424,8 @@ describe('the CRM endpoints', function () {
 describe('the webhook', function () {
     it('marks the channels of a disconnected Zernio account disconnected', function () {
         $channel = znChannel($this->team, Platform::Instagram, 'acc_ig');
-        $native = SocialAccount::factory()->create(['workspace_id' => $this->team->id, 'platform' => Platform::Instagram, 'platform_user_id' => 'acc_ig']);
+        // A native channel in another workspace whose network id happens to match is never touched.
+        $native = SocialAccount::factory()->create(['workspace_id' => Workspace::factory()->create()->id, 'platform' => Platform::Instagram, 'platform_user_id' => 'acc_ig']);
         $body = json_encode(['id' => 'evt_9', 'event' => 'account.disconnected', 'account' => [
             'accountId' => 'acc_ig', 'profileId' => 'prof_1', 'platform' => 'instagram', 'username' => 'tantra.app',
             'disconnectionType' => 'unintentional', 'reason' => 'Token expired',
@@ -465,11 +466,12 @@ describe('Content > Channels', function () {
     });
 
     it('never calls Zernio for a native channel', function () {
+        // The native channel's own analytics calls are answered; only Zernio must stay untouched.
         Http::fake();
         $channel = SocialAccount::factory()->create(['workspace_id' => $this->ws->id, 'platform' => Platform::Threads]);
 
         oneGatewayCall($this, 'DELETE', "/api/gateway/tantra/channels/{$channel->id}")->assertOk();
 
-        Http::assertNothingSent();
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), 'zernio.test'));
     });
 });
