@@ -268,3 +268,17 @@ it('remakes old or long short links of unpublished pieces in the new format, and
     // Nothing is stale now.
     $this->artisan('tantra:links:remake')->expectsOutputToContain('remade 0')->assertSuccessful();
 });
+
+it('falls back to a random 6 character code when every readable counter code is taken', function () {
+    expect(LinkRules::code('aquila', 'Persona 20 real dm', 'linkedin', 'dm', 'giveaway', 9))->toBe('aq-person9')
+        ->and(LinkRules::code('aquila', 'Persona 20 real dm', 'linkedin', 'dm', 'giveaway', 10))->toMatch('/^[a-z0-9]{6}$/');
+
+    // The CRM already has every readable code for this piece (be-go, be-go2 ... be-go9): only a random one is free.
+    foreach (['be-go', ...array_map(fn (int $i): string => 'be-go'.$i, range(2, 9))] as $taken) {
+        $this->made[] = ['code' => $taken];
+    }
+    $post = Post::factory()->create(['workspace_id' => $this->ws->id, 'user_id' => $this->owner->id, 'status' => 'draft', 'platform' => Platform::LinkedIn,
+        'media' => [['id' => 'm1', 'type' => 'image', 'url' => 'https://example.test/a.jpg']], 'content' => 'Go: https://jointantra.com/']);
+
+    expect($post->refresh()->content)->toMatch('~^Go: https://go\.growthclubbuilds\.com/[a-z0-9]{6}$~');
+});
