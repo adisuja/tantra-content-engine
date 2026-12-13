@@ -39,7 +39,36 @@ final class ZernioAccounts
         'pinterest' => Platform::Pinterest,
         'linkedin-page' => Platform::ZernioLinkedInPage,
         'google_business' => Platform::GoogleBusiness,
+        // New networks lane: networks with no app here, and Telegram, Discord and Bluesky, which also connect natively.
+        'snapchat' => Platform::Snapchat,
+        'whatsapp' => Platform::WhatsApp,
+        'slack' => Platform::Slack,
+        'telegram' => Platform::Telegram,
+        'discord' => Platform::Discord,
+        'bluesky' => Platform::Bluesky,
+        'reddit' => Platform::Reddit,
     ];
+
+    /**
+     * Networks Zernio connects but does not publish posts to: WhatsApp sends messages and broadcasts only
+     * (docs.zernio.com/platforms/whatsapp), so its channel serves the inbox.
+     */
+    public const array NO_POSTS = ['whatsapp'];
+
+    /** Whether Zernio offers this network now: set up here, and not on the tantra.zernio.unavailable list. */
+    public static function available(Platform|string $network): bool
+    {
+        $key = $network instanceof Platform ? (string) (array_search($network, self::NETWORKS, true) ?: $network->value) : $network;
+        $off = array_map('trim', explode(',', (string) config('tantra.zernio.unavailable', '')));
+
+        return ZernioClient::configured() && self::isNetwork($key) && ! in_array($key, $off, true);
+    }
+
+    /** Whether Zernio publishes posts to this network (WhatsApp it does not). */
+    public static function publishes(Platform $platform): bool
+    {
+        return ! in_array(self::zernioPlatform($platform), self::NO_POSTS, true);
+    }
 
     /** Whether this channel publishes through Zernio. */
     public static function managed(?SocialAccount $account): bool
@@ -122,6 +151,9 @@ final class ZernioAccounts
                 'zernio_profile_id' => $profileId,
                 'profile_url' => $account['profileUrl'] ?? null,
                 'organization_urn' => data_get($account, 'metadata.organizationUrn') ?? data_get($account, 'organizationUrn'),
+                // Discord and Slack: the channel picked on Zernio's connect screen.
+                'zernio_channel_id' => data_get($account, 'metadata.channelId') ?? data_get($account, 'metadata.channel.id') ?? data_get($account, 'channelId'),
+                'zernio_channel_name' => data_get($account, 'metadata.channelName') ?? data_get($account, 'metadata.channel.name'),
             ], fn ($value): bool => $value !== null),
         ])->save();
 

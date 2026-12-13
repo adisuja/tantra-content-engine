@@ -967,6 +967,26 @@ return [
             'label' => '投稿',
             'description' => 'ビジネス プロフィールに検索とマップで表示されます',
         ],
+        'snapchat_story' => [
+            'label' => 'ストーリー',
+            'description' => 'キャプションなしで24時間表示されるストーリーのスナップ',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'スポットライト',
+            'description' => '公開スポットライトフィードの動画',
+        ],
+        'whatsapp_message' => [
+            'label' => 'メッセージ',
+            'description' => 'この番号のWhatsApp連絡先へのメッセージ',
+        ],
+        'slack_message' => [
+            'label' => 'メッセージ',
+            'description' => '接続したSlackチャンネルへのメッセージ',
+        ],
+        'reddit_post' => [
+            'label' => '投稿',
+            'description' => 'サブレディットへの投稿。最初の行がタイトルになります',
+        ],
     ],
 
     'platforms' => [

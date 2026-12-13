@@ -967,6 +967,26 @@ return [
             'label' => 'Publicação',
             'description' => 'Aparece no seu Perfil Empresarial em Pesquisa e Mapas',
         ],
+        'snapchat_story' => [
+            'label' => 'Story',
+            'description' => 'Um snap no seu story por 24 horas, sem legenda',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => 'Um vídeo no feed público do Spotlight',
+        ],
+        'whatsapp_message' => [
+            'label' => 'Mensagem',
+            'description' => 'Uma mensagem para os contatos do WhatsApp deste número',
+        ],
+        'slack_message' => [
+            'label' => 'Mensagem',
+            'description' => 'Uma mensagem no canal do Slack conectado',
+        ],
+        'reddit_post' => [
+            'label' => 'Post',
+            'description' => 'Um post no subreddit; a primeira linha é o título',
+        ],
     ],
 
     'platforms' => [

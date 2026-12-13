@@ -447,7 +447,9 @@ class PostPlatformMetaRules
             $type === ContentType::XPoll => XPoll::violation($meta) ?? XPoll::requiredViolation($meta),
             LinkedInPoll::isPoll($type) => LinkedInPoll::requiredViolation($meta), // tantra:
             $platform === Platform::Pinterest && blank(data_get($meta, 'board_id')) => ['board_id', trans('posts.form.pinterest.board_required')],
-            $platform === Platform::Discord && blank(data_get($meta, 'channel_id')) => ['channel_id', trans('posts.form.discord.channel_required')],
+            // tantra: a Discord channel connected through Zernio has its channel picked on Zernio's connect screen.
+            $platform === Platform::Discord && blank(data_get($meta, 'channel_id'))
+                && blank($target instanceof SocialAccount ? data_get($target->meta, 'zernio_channel_id') : null) => ['channel_id', trans('posts.form.discord.channel_required')],
             filled($tantra = TantraMetaRules::requiredViolation($platform, $meta)) => $tantra, // tantra:
             $needsGoogleBusinessEvent
                 && blank(data_get($meta, 'event.title')) => [

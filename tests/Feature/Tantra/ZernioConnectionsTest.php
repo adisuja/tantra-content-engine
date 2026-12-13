@@ -108,12 +108,13 @@ describe('connect', function () {
             ->and($r->json('data.url'))->toStartWith(route('tantra.crm-connect'));
     });
 
-    it('keeps LinkedIn profiles, Bluesky and Mastodon native even when Zernio is asked for', function () {
+    it('keeps LinkedIn profiles native even when Zernio is asked for', function () {
         $r = znConnect($this, ['network' => 'linkedin', 'provider' => 'zernio'])->assertOk();
         expect($r->json('data.provider'))->toBe('native')
             ->and($r->json('data.url'))->toStartWith(route('tantra.crm-connect'));
 
-        znConnect($this, ['network' => 'bluesky', 'provider' => 'zernio'])->assertNotFound()->assertJsonPath('error', 'no_link');
+        // New networks lane: Bluesky connects through Zernio now (ZernioNetworksTest).
+        expect(znConnect($this, ['network' => 'bluesky', 'provider' => 'zernio'])->assertOk()->json('data.provider'))->toBe('zernio');
     });
 
     it('falls back to the native path when Zernio has no key here', function () {

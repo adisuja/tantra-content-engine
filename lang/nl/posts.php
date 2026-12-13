@@ -967,6 +967,26 @@ return [
             'label' => 'Bericht',
             'description' => 'Wordt weergegeven in je Bedrijfsprofiel in Zoeken en Kaarten',
         ],
+        'snapchat_story' => [
+            'label' => 'Story',
+            'description' => 'Een snap in je story voor 24 uur, zonder tekst',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => 'Een video in de openbare Spotlight-feed',
+        ],
+        'whatsapp_message' => [
+            'label' => 'Bericht',
+            'description' => 'Een bericht aan de WhatsApp-contacten van dit nummer',
+        ],
+        'slack_message' => [
+            'label' => 'Bericht',
+            'description' => 'Een bericht in het gekoppelde Slack-kanaal',
+        ],
+        'reddit_post' => [
+            'label' => 'Bericht',
+            'description' => 'Een bericht in de subreddit; de eerste regel is de titel',
+        ],
     ],
 
     'platforms' => [

@@ -8,9 +8,13 @@ import {
     IconBrandLinkedin,
     IconBrandMastodon,
     IconBrandPinterest,
+    IconBrandReddit,
+    IconBrandSlack,
+    IconBrandSnapchat,
     IconBrandTelegram,
     IconBrandThreads,
     IconBrandTiktok,
+    IconBrandWhatsapp,
     IconBrandX,
     IconBrandYoutubeFilled,
 } from '@tabler/icons-vue';
@@ -40,6 +44,10 @@ const BRAND_COLORS: Record<string, string> = {
     telegram: 'text-[#26A5E4]',
     discord: 'text-[#5865F2]',
     google_business: 'text-[#4285F4]',
+    snapchat: 'text-[#F5C400]', // tantra: Snapchat yellow, darkened to read on white
+    whatsapp: 'text-[#25D366]', // tantra:
+    slack: 'text-[#4A154B]', // tantra:
+    reddit: 'text-[#FF4500]', // tantra:
 };
 
 const icons = {
@@ -60,6 +68,10 @@ const icons = {
     telegram: IconBrandTelegram,
     discord: IconBrandDiscord,
     google_business: IconBrandGoogleFilled,
+    snapchat: IconBrandSnapchat, // tantra:
+    whatsapp: IconBrandWhatsapp, // tantra:
+    slack: IconBrandSlack, // tantra:
+    reddit: IconBrandReddit, // tantra:
 } as const;
 
 const icon = computed(() => icons[props.platform as keyof typeof icons]);

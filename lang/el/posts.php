@@ -967,6 +967,26 @@ return [
             'label' => 'Δημοσίευση',
             'description' => 'Εμφανίζεται στο Επιχειρηματικό σας Προφίλ στην Αναζήτηση και τους Χάρτες',
         ],
+        'snapchat_story' => [
+            'label' => 'Ιστορία',
+            'description' => 'Ένα snap στην ιστορία σου για 24 ώρες, χωρίς κείμενο',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => 'Ένα βίντεο στη δημόσια ροή Spotlight',
+        ],
+        'whatsapp_message' => [
+            'label' => 'Μήνυμα',
+            'description' => 'Ένα μήνυμα στις επαφές WhatsApp αυτού του αριθμού',
+        ],
+        'slack_message' => [
+            'label' => 'Μήνυμα',
+            'description' => 'Ένα μήνυμα στο συνδεδεμένο κανάλι Slack',
+        ],
+        'reddit_post' => [
+            'label' => 'Ανάρτηση',
+            'description' => 'Μια ανάρτηση στο subreddit, η πρώτη γραμμή είναι ο τίτλος',
+        ],
     ],
 
     'platforms' => [

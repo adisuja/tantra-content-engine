@@ -967,6 +967,26 @@ return [
             'label' => 'منشور',
             'description' => 'يظهر على ملفك التجاري في البحث والخرائط',
         ],
+        'snapchat_story' => [
+            'label' => 'قصة',
+            'description' => 'لقطة في قصتك لمدة 24 ساعة بدون نص',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => 'فيديو في خلاصة Spotlight العامة',
+        ],
+        'whatsapp_message' => [
+            'label' => 'رسالة',
+            'description' => 'رسالة إلى جهات اتصال واتساب لهذا الرقم',
+        ],
+        'slack_message' => [
+            'label' => 'رسالة',
+            'description' => 'رسالة في قناة Slack المتصلة',
+        ],
+        'reddit_post' => [
+            'label' => 'منشور',
+            'description' => 'منشور في المنتدى الفرعي، والسطر الأول هو العنوان',
+        ],
     ],
 
     'platforms' => [

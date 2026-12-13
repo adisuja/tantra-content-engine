@@ -77,6 +77,14 @@ enum ContentType: string
     // Google Business Profile
     case GoogleBusinessPost = 'google_business_post';
 
+    // tantra: networks only Zernio publishes (Zernio connections PRD, new networks lane).
+    // Snapchat: a Story (24 hours, no caption) or a Spotlight video (description up to 160).
+    case SnapchatStory = 'snapchat_story';
+    case SnapchatSpotlight = 'snapchat_spotlight';
+    case WhatsAppMessage = 'whatsapp_message';
+    case SlackMessage = 'slack_message';
+    case RedditPost = 'reddit_post';
+
     /**
      * AI generation format for an Instagram carousel. Not a content type —
      * carousel posts are persisted as InstagramFeed.
@@ -89,7 +97,7 @@ enum ContentType: string
      */
     public function isCaptionless(): bool
     {
-        return in_array($this, [self::FacebookStory, self::InstagramStory], true);
+        return in_array($this, [self::FacebookStory, self::InstagramStory, self::SnapchatStory], true);
     }
 
     public function label(): string
@@ -120,6 +128,10 @@ enum ContentType: string
             self::TelegramPost => 'Post',
             self::DiscordMessage => 'Message',
             self::GoogleBusinessPost => 'Post',
+            self::SnapchatStory => 'Story',
+            self::SnapchatSpotlight => 'Spotlight',
+            self::WhatsAppMessage, self::SlackMessage => 'Message',
+            self::RedditPost => 'Post',
         };
     }
 
@@ -155,6 +167,10 @@ enum ContentType: string
             self::TelegramPost => SocialPlatform::Telegram,
             self::DiscordMessage => SocialPlatform::Discord,
             self::GoogleBusinessPost => SocialPlatform::GoogleBusiness,
+            self::SnapchatStory, self::SnapchatSpotlight => SocialPlatform::Snapchat,
+            self::WhatsAppMessage => SocialPlatform::WhatsApp,
+            self::SlackMessage => SocialPlatform::Slack,
+            self::RedditPost => SocialPlatform::Reddit,
         };
     }
 
@@ -203,6 +219,7 @@ enum ContentType: string
             self::TikTokPhoto => '1:1',
             self::PinterestPin, self::PinterestCarousel => '2:3',
             self::PinterestVideoPin => '9:16',
+            self::SnapchatStory, self::SnapchatSpotlight => '9:16',
             default => null,
         };
     }
@@ -254,6 +271,10 @@ enum ContentType: string
             self::TelegramPost => 10,
             self::DiscordMessage => 10,
             self::GoogleBusinessPost => 1,
+            self::SnapchatStory, self::SnapchatSpotlight => 1,
+            self::WhatsAppMessage => 1,
+            self::SlackMessage => 10,
+            self::RedditPost => 20,
         };
     }
 
@@ -282,6 +303,7 @@ enum ContentType: string
             self::ThreadsPost => 5 * 60,
             self::BlueskyPost => 10 * 60,
             self::TikTokVideo => 10 * 60,
+            self::SnapchatStory, self::SnapchatSpotlight => 60, // Snapchat takes 5 to 60 seconds
             default => null,
         };
     }
@@ -306,6 +328,7 @@ enum ContentType: string
         return match ($this) {
             self::XPost, self::BlueskyPost, self::MastodonPost,
             self::DiscordMessage, self::TelegramPost => true,
+            self::SlackMessage, self::RedditPost => true, // tantra: through Zernio
             // tantra: LinkedIn's Images API takes animated GIFs (up to 250 frames) and the
             // LinkedIn publishers already upload a GIF untouched so the animation survives.
             self::LinkedInPost, self::LinkedInPagePost, self::ZernioLinkedInPagePost, self::UnipileLinkedInPost => true,
@@ -347,6 +370,8 @@ enum ContentType: string
             self::MastodonPost => self::bytesFromMb(10),
             self::DiscordMessage => self::bytesFromMb(20),
             self::TelegramPost => self::bytesFromMb(5),
+            self::SnapchatStory => self::bytesFromMb(20),
+            self::RedditPost => self::bytesFromMb(20),
             default => null,
         };
 
@@ -378,6 +403,8 @@ enum ContentType: string
             self::MastodonPost => self::bytesFromMb(40),
             self::DiscordMessage => self::bytesFromMb(20),
             self::TelegramPost => self::bytesFromMb(20),
+            self::SnapchatStory, self::SnapchatSpotlight => self::bytesFromMb(500),
+            self::RedditPost => self::bytesFromGb(1),
             default => null,
         };
 
@@ -519,6 +546,8 @@ enum ContentType: string
             self::BlueskyPost, self::MastodonPost => ['1:1', '16:9'],
             self::GoogleBusinessPost => ['4:3', '1:1'],
             self::TelegramPost, self::DiscordMessage, self::LinkedInComment, self::LinkedInPoll, self::LinkedInPagePoll => self::defaultCropPresets(), // tantra: polls
+            self::SnapchatStory, self::SnapchatSpotlight => ['9:16'], // tantra:
+            self::WhatsAppMessage, self::SlackMessage, self::RedditPost => self::defaultCropPresets(), // tantra:
         };
     }
 
@@ -779,6 +808,8 @@ enum ContentType: string
             self::TelegramPost => true,
             self::DiscordMessage => true,
             self::GoogleBusinessPost => false,
+            self::SnapchatStory, self::SnapchatSpotlight => true,
+            self::WhatsAppMessage, self::SlackMessage, self::RedditPost => true,
         };
     }
 
@@ -795,6 +826,7 @@ enum ContentType: string
             self::XPoll => false,
             self::PinterestVideoPin => false,
             self::LinkedInComment => false,
+            self::SnapchatSpotlight => false, // tantra: Spotlight takes video only
             default => true,
         };
     }
@@ -826,6 +858,8 @@ enum ContentType: string
             self::LinkedInPost, self::LinkedInPagePost, self::ZernioLinkedInPagePost, self::UnipileLinkedInPost => false,
             // TikTok publishes photos (up to 35) XOR one video.
             self::TikTokVideo, self::TikTokPhoto => false,
+            // tantra: a Reddit post is a gallery XOR one video.
+            self::RedditPost => false,
             default => true,
         };
     }
@@ -837,7 +871,7 @@ enum ContentType: string
     public function supportsCaption(): bool
     {
         return match ($this) {
-            self::InstagramStory, self::FacebookStory => false,
+            self::InstagramStory, self::FacebookStory, self::SnapchatStory => false,
             default => true,
         };
     }
@@ -855,6 +889,7 @@ enum ContentType: string
             self::FacebookPost => false,
             self::DiscordMessage => false,
             self::GoogleBusinessPost => false,
+            self::WhatsAppMessage, self::SlackMessage, self::RedditPost => false, // tantra:
             default => true,
         };
     }
@@ -929,6 +964,10 @@ enum ContentType: string
             SocialPlatform::Telegram => self::TelegramPost,
             SocialPlatform::Discord => self::DiscordMessage,
             SocialPlatform::GoogleBusiness => self::GoogleBusinessPost,
+            SocialPlatform::Snapchat => self::SnapchatStory,
+            SocialPlatform::WhatsApp => self::WhatsAppMessage,
+            SocialPlatform::Slack => self::SlackMessage,
+            SocialPlatform::Reddit => self::RedditPost,
         };
     }
 

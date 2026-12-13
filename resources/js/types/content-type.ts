@@ -28,6 +28,11 @@ export const ContentType = {
     TelegramPost: 'telegram_post',
     DiscordMessage: 'discord_message',
     GoogleBusinessPost: 'google_business_post',
+    SnapchatStory: 'snapchat_story', // tantra:
+    SnapchatSpotlight: 'snapchat_spotlight', // tantra:
+    WhatsAppMessage: 'whatsapp_message', // tantra:
+    SlackMessage: 'slack_message', // tantra:
+    RedditPost: 'reddit_post', // tantra:
 } as const;
 
 export type ContentTypeValue = (typeof ContentType)[keyof typeof ContentType];
@@ -36,16 +41,19 @@ export type ContentTypeValue = (typeof ContentType)[keyof typeof ContentType];
 export const CAPTIONLESS_CONTENT_TYPES: ReadonlySet<string> = new Set([
     ContentType.FacebookStory,
     ContentType.InstagramStory,
+    ContentType.SnapchatStory, // tantra:
 ]);
 
 /** Content types that carry no media, with why a card holding media cannot switch to one (`maxMediaCount()` 0 on the server). */
-export const MEDIALESS_CONTENT_TYPE_REASONS: Readonly<Record<string, string>> = {
-    [ContentType.ThreadsGhostPost]: 'posts.form.threads.ghost_post_attachments',
-    [ContentType.XPoll]: 'posts.form.x.poll.attachments',
-    [ContentType.LinkedInComment]: 'posts.form.thread.comment_attachments',
-    [ContentType.LinkedInPoll]: 'posts.form.x.poll.attachments', // tantra:
-    [ContentType.LinkedInPagePoll]: 'posts.form.x.poll.attachments', // tantra:
-};
+export const MEDIALESS_CONTENT_TYPE_REASONS: Readonly<Record<string, string>> =
+    {
+        [ContentType.ThreadsGhostPost]:
+            'posts.form.threads.ghost_post_attachments',
+        [ContentType.XPoll]: 'posts.form.x.poll.attachments',
+        [ContentType.LinkedInComment]: 'posts.form.thread.comment_attachments',
+        [ContentType.LinkedInPoll]: 'posts.form.x.poll.attachments', // tantra:
+        [ContentType.LinkedInPagePoll]: 'posts.form.x.poll.attachments', // tantra:
+    };
 
 /** Content types that carry no media: the composer hides the media tray. */
 export const MEDIALESS_CONTENT_TYPES: ReadonlySet<string> = new Set(

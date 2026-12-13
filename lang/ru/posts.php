@@ -967,6 +967,26 @@ return [
             'label' => 'Пост',
             'description' => 'Отображается в вашем Профиле компании в Поиске и Картах',
         ],
+        'snapchat_story' => [
+            'label' => 'История',
+            'description' => 'Снап в вашей истории на 24 часа, без подписи',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => 'Видео в публичной ленте Spotlight',
+        ],
+        'whatsapp_message' => [
+            'label' => 'Сообщение',
+            'description' => 'Сообщение контактам WhatsApp этого номера',
+        ],
+        'slack_message' => [
+            'label' => 'Сообщение',
+            'description' => 'Сообщение в подключённом канале Slack',
+        ],
+        'reddit_post' => [
+            'label' => 'Пост',
+            'description' => 'Пост в сабреддите, первая строка станет заголовком',
+        ],
     ],
 
     'platforms' => [

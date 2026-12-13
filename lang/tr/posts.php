@@ -967,6 +967,26 @@ return [
             'label' => 'Gönderi',
             'description' => 'İşletme Profilinde Arama ve Haritalar\'da görünür',
         ],
+        'snapchat_story' => [
+            'label' => 'Hikaye',
+            'description' => 'Hikayende 24 saat kalan, metinsiz bir snap',
+        ],
+        'snapchat_spotlight' => [
+            'label' => 'Spotlight',
+            'description' => 'Herkese açık Spotlight akışında bir video',
+        ],
+        'whatsapp_message' => [
+            'label' => 'Mesaj',
+            'description' => 'Bu numaranın WhatsApp kişilerine bir mesaj',
+        ],
+        'slack_message' => [
+            'label' => 'Mesaj',
+            'description' => 'Bağlı Slack kanalında bir mesaj',
+        ],
+        'reddit_post' => [
+            'label' => 'Gönderi',
+            'description' => 'Subreddit içinde bir gönderi, ilk satır başlıktır',
+        ],
     ],
 
     'platforms' => [

@@ -967,6 +967,26 @@ return [
             'label' => '게시물',
             'description' => '비즈니스 프로필에 검색 및 지도에 표시됩니다',
         ],
+        'snapchat_story' => [
+            'label' => '스토리',
+            'description' => '캡션 없이 24시간 동안 스토리에 표시되는 스냅',
+        ],
+        'snapchat_spotlight' => [
+            'label' => '스포트라이트',
+            'description' => '공개 스포트라이트 피드의 동영상',
+        ],
+        'whatsapp_message' => [
+            'label' => '메시지',
+            'description' => '이 번호의 WhatsApp 연락처에 보내는 메시지',
+        ],
+        'slack_message' => [
+            'label' => '메시지',
+            'description' => '연결한 Slack 채널의 메시지',
+        ],
+        'reddit_post' => [
+            'label' => '게시물',
+            'description' => '서브레딧 게시물, 첫 줄이 제목입니다',
+        ],
     ],
 
     'platforms' => [
