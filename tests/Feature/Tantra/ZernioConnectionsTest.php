@@ -8,6 +8,8 @@ use App\Enums\PostPlatform\ContentType;
 use App\Enums\SocialAccount\Platform;
 use App\Enums\SocialAccount\Status;
 use App\Exceptions\TokenExpiredException;
+use App\Jobs\Analytics\BootstrapAccountAnalytics;
+use App\Jobs\Analytics\CollectAccountDailySnapshot;
 use App\Jobs\PublishToSocialPlatform;
 use App\Models\Post;
 use App\Models\SocialAccount;
@@ -23,6 +25,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 
@@ -330,6 +333,8 @@ describe('publishing', function () {
 
 describe('checks', function () {
     it('checks a managed channel at Zernio, never at the network', function () {
+        // A new channel starts its Insights reads (Zernio P3); this test counts only the checks.
+        Queue::fake([BootstrapAccountAnalytics::class, CollectAccountDailySnapshot::class]);
         Http::fake(['zernio.test/api/v1/accounts*' => Http::response(['accounts' => [['_id' => 'acc_fb', 'platform' => 'facebook']], 'statusCounts' => ['disconnected' => 0]])]);
         $channel = znChannel($this->team, Platform::Facebook, 'acc_fb');
         $verifier = app(ConnectionVerifier::class);
@@ -353,13 +358,17 @@ describe('checks', function () {
             ->toThrow(TokenExpiredException::class, 'This Instagram is no longer connected in Zernio.');
     });
 
-    it('keeps managed channels out of token refreshes and native analytics, but keeps the Zernio LinkedIn page in analytics', function () {
+    it('keeps managed channels out of token refreshes, and out of analytics only while Zernio analytics are off', function () {
         $managed = znChannel($this->team, Platform::Instagram, 'acc_ig', ['token_expires_at' => now()->addMinutes(5)]);
         $page = znChannel($this->team, Platform::ZernioLinkedInPage, 'acc_page');
         $native = SocialAccount::factory()->create(['workspace_id' => $this->team->id, 'platform' => Platform::Instagram]);
 
         expect(SocialAccount::query()->withoutZernioManaged()->pluck('id')->all())->toBe([$native->id])
-            ->and(SocialAccount::query()->includedInAnalytics()->pluck('id')->all())->toEqualCanonicalizing([$page->id, $native->id])
+            ->and(SocialAccount::query()->includedInAnalytics()->pluck('id')->all())->toEqualCanonicalizing([$managed->id, $page->id, $native->id]);
+
+        config(['tantra.zernio.analytics' => false]);
+
+        expect(SocialAccount::query()->includedInAnalytics()->pluck('id')->all())->toEqualCanonicalizing([$page->id, $native->id])
             ->and(SocialAccount::query()->readableForAnalytics()->pluck('id')->all())->not->toContain($managed->id);
     });
 });

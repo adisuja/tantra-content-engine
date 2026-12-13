@@ -12,6 +12,8 @@ use App\Models\AnalyticsAccountDailySnapshot;
 use App\Models\SocialAccount;
 use App\Services\Analytics\Collectors\Followers\FollowerCollectorFactory;
 use App\Support\Analytics\AnalyticsJobLog;
+use App\Tantra\Zernio\Analytics\ZernioAnalytics;
+use App\Tantra\Zernio\Analytics\ZernioFollowerCollector;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -91,7 +93,8 @@ class CollectAccountDailySnapshot implements ShouldQueue
         }
 
         try {
-            $observation = $collectors->for($channel->platform)->collect(
+            // tantra: a channel connected through Zernio is read from Zernio's analytics (Zernio P3).
+            $observation = (ZernioAnalytics::handles($channel) ? app(ZernioFollowerCollector::class) : $collectors->for($channel->platform))->collect(
                 $channel,
                 CarbonImmutable::parse($this->observationDate, 'UTC'),
             );

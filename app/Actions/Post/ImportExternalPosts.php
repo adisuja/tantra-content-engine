@@ -20,6 +20,7 @@ use App\Support\PostHistoryRetention;
 use App\Support\Social\PublishCheckpoint;
 use App\Support\Social\ThreadProgress;
 use App\Support\Social\XPoll;
+use App\Tantra\Zernio\Analytics\ZernioAnalytics;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -135,7 +136,8 @@ class ImportExternalPosts
 
             // tantra: LinkedIn channels link their publications to the Engine's own
             // posts but never add network posts to the calendar (PRD 25.7).
-            if (in_array($account->platform, [Platform::LinkedIn, Platform::ZernioLinkedInPage, Platform::UnipileLinkedIn], true)) {
+            // tantra: so do channels connected through Zernio (Zernio P3).
+            if (in_array($account->platform, [Platform::LinkedIn, Platform::ZernioLinkedInPage, Platform::UnipileLinkedIn], true) || ZernioAnalytics::handles($account)) {
                 return null;
             }
 

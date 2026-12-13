@@ -9,6 +9,8 @@ use App\Exceptions\Analytics\AnalyticsCollectionException;
 use App\Models\SocialAccount;
 use App\Tantra\Analytics\Collectors\UnipileLinkedInPublicationCollector;
 use App\Tantra\Analytics\Collectors\ZernioPagePublicationCollector;
+use App\Tantra\Zernio\Analytics\ZernioAnalytics;
+use App\Tantra\Zernio\Analytics\ZernioPublicationCollector;
 
 class PublicationHistoryCollectorFactory
 {
@@ -19,6 +21,11 @@ class PublicationHistoryCollectorFactory
 
     public function for(SocialAccount $account): AbstractPublicationHistoryCollector
     {
+        // tantra: a channel connected through Zernio is read from Zernio's analytics (Zernio P3).
+        if (ZernioAnalytics::handles($account)) {
+            return app(ZernioPublicationCollector::class);
+        }
+
         return match ($account->platform) {
             Platform::Instagram, Platform::InstagramFacebook => app(InstagramPublicationCollector::class),
             Platform::Facebook => app(FacebookPublicationCollector::class),
