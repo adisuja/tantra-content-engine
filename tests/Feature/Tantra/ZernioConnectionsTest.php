@@ -148,11 +148,18 @@ describe('connect', function () {
             parse_str((string) parse_url($r->url(), PHP_URL_QUERY), $q);
 
             return $q['profileId'] === 'prof_1' && $q['welcome'] === 'true' && $q['brandName'] === 'Tantra'
-                && str_starts_with($q['redirect_url'], route('tantra.zernio-connect.back')) && ! isset($q['logoUrl']);
+                && str_starts_with($q['redirect_url'], route('tantra.zernio-connect.back')) && ! isset($q['logoUrl'])
+                // X caps the OAuth state Zernio builds from redirect_url at 500 characters: keep the link short.
+                && strlen(rawurlencode($q['redirect_url'])) < 200;
         });
 
         // Once only.
         $this->get(znPath($url))->assertRedirect(ZN_RETURN.'?network=instagram&result=failed');
+    });
+
+    it('refuses a back link with an unknown or malformed token', function () {
+        $this->get(znPath(route('tantra.zernio-connect.back', ['t' => str_repeat('a', 40)])).'&connected=instagram&accountId=acc_ig_1')->assertForbidden();
+        $this->get(znPath(route('tantra.zernio-connect.back', ['t' => 'short'])))->assertForbidden();
     });
 
     it('finds a lost profile by its externalId instead of making another', function () {
