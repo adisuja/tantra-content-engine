@@ -162,3 +162,32 @@ it('reads a person at once when Adi matches their account, and forgets the old o
         ->unipile_account_id->toBe('acc_ben')
         ->linkedin_name->toBeNull();
 });
+
+it('reads a photo and headline for a Unipile LinkedIn channel that has no matched teammate, and backfills every channel', function () {
+    config(['filesystems.default' => 'local']);
+    Storage::fake('local');
+    $ws = Workspace::factory()->create(['account_id' => $this->adi->account_id, 'user_id' => $this->adi->id]);
+    $nelbin = SocialAccount::factory()->create(['workspace_id' => $ws->id, 'platform' => Platform::UnipileLinkedIn, 'platform_user_id' => 'acc_nelbin', 'display_name' => 'Nelbin Joseph', 'avatar_url' => null, 'meta' => ['provider' => 'unipile']]);
+    $gone = SocialAccount::factory()->create(['workspace_id' => $ws->id, 'platform' => Platform::UnipileLinkedIn, 'platform_user_id' => 'acc_gone', 'display_name' => 'Gone Person', 'avatar_url' => null, 'meta' => []]);
+    Http::fake([
+        'unipile.test/v2/acc_nelbin/users/me' => Http::response([
+            'display_name' => 'Nelbin Joseph', 'description' => 'RevOps at Tantra', 'profile_url' => 'https://www.linkedin.com/in/nelbin',
+            'followers_count' => 900, 'public_picture_url_large' => 'https://media.licdn.test/nelbin.jpg?e=1',
+        ]),
+        'unipile.test/v2/acc_gone/users/me' => Http::response([], 401),
+        'media.licdn.test/*' => Http::response(base64_decode(LI_JPEG), 200, ['Content-Type' => 'image/jpeg']),
+    ]);
+
+    $this->artisan('tantra:channel-profiles', ['--force' => true])->expectsOutputToContain('photos stored 1, disconnected 1')->assertSuccessful();
+
+    $nelbin->refresh();
+    expect($nelbin->getRawOriginal('avatar_url'))->toBe("tantra/linkedin/{$nelbin->id}.jpg")
+        ->and(Storage::disk('local')->exists("tantra/linkedin/{$nelbin->id}.jpg"))->toBeTrue()
+        ->and($nelbin->meta['linkedin_headline'])->toBe('RevOps at Tantra')
+        ->and($nelbin->meta['linkedin_followers'])->toBe(900)
+        ->and($gone->refresh()->meta['linkedin_profile_state'])->toBe('disconnected');
+
+    // Nothing is due now: the plain run reads nobody (the dead account stays off the list).
+    Http::fake();
+    $this->artisan('tantra:channel-profiles')->expectsOutputToContain('read 0')->assertSuccessful();
+});

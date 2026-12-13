@@ -143,14 +143,20 @@ return [
             'campaign_id' => env('TANTRA_CRM_LINKS_CAMPAIGN', 'cmp_f427ef8e47514047be1d'),
             // Known campaign channels per platform; others are added to the campaign on first use.
             'channels' => ['linkedin' => 'chn_c1118abc4dc74c06a10b'],
-            'short_host' => 'go.usetantra.com',
-            'utm_campaign' => 'enterprise-webinar',
+            // The CRM puts Tantra team links on go.growthclubbuilds.com (root form: https://go.growthclubbuilds.com/<code>).
+            // Any host it returns in a short_url is also learned at runtime, so this list only seeds the check.
+            'short_host' => env('TANTRA_LINKS_SHORT_HOST', 'go.growthclubbuilds.com'),
+            'short_hosts' => array_values(array_filter(array_map('trim', explode(',', (string) env('TANTRA_LINKS_SHORT_HOSTS', 'go.growthclubbuilds.com,go.jointantra.com,go.usetantra.com'))))),
+            // Content posts are not the enterprise webinar campaign: their own tag.
+            'utm_campaign' => env('TANTRA_LINKS_UTM_CAMPAIGN', 'content'),
+            // Two or three letter author prefix for short codes; an author not listed gets the first two letters of the key.
+            'author_initials' => ['nelbin' => 'nj', 'adi' => 'am', 'adithya' => 'am'],
             // Organic traffic lands here. The cold calendar domain and the old brand fold into it.
             'organic' => 'https://jointantra.com/',
             'organic_hosts' => ['jointantra.com', 'www.jointantra.com', 'webinar.sellwithtantra.com'],
             'retired_hosts' => ['growthclub.org', 'www.growthclub.org'],
             // Never rewritten: the short links themselves and the app's own hosted files and previews.
-            'skip_hosts' => ['go.usetantra.com', 'content.usetantra.com', 'linkedin.com', 'www.linkedin.com', 'lnkd.in'],
+            'skip_hosts' => ['go.usetantra.com', 'go.growthclubbuilds.com', 'go.jointantra.com', 'content.usetantra.com', 'linkedin.com', 'www.linkedin.com', 'lnkd.in'],
         ],
         // Each imported giveaway (DM, connection note, email, resource link) goes to the CRM's Engagement asset
         // library as its defaults (App\Tantra\Review\Jobs\SyncEngagementAssets). Main Account only, needs api_key.

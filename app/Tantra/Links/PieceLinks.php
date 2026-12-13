@@ -276,12 +276,12 @@ class PieceLinks
      * The piece's link for this placement: the one made before, else a new CRM short link, in the tracking of the team
      * the piece belongs to. Null when the link is to be left as it is.
      */
-    public function link(Piece $piece, string $placement, string $medium, string $destination, bool $keepFull): ?TrackedLink
+    public function link(Piece $piece, string $placement, string $medium, string $destination, bool $keepFull, bool $remake = false): ?TrackedLink
     {
         $existing = TrackedLink::query()->where([
             'member_key' => $piece->memberKey, 'piece_ref' => $piece->ref, 'platform' => $piece->platform, 'placement' => $placement,
         ])->first();
-        if ($existing !== null && $existing->destination === $destination) {
+        if (! $remake && $existing !== null && $existing->destination === $destination) {
             return $existing;
         }
 
@@ -315,6 +315,7 @@ class PieceLinks
             throw new \RuntimeException("No free code for {$piece->memberKey} {$piece->name} {$placement}.");
         }
 
+        LinkRules::learnShortHost($created['short_url']);
         $code = $created['code'] ?: $code;
         $utm = LinkRules::utm($piece->platform, $medium, $code);
         $attributes = [
@@ -349,6 +350,7 @@ class PieceLinks
             throw new \RuntimeException("No free code for {$piece->memberKey} {$piece->name} {$placement}.");
         }
 
+        LinkRules::learnShortHost($created['short_url']);
         $full = $keepFull && filled($created['long_url']);
 
         return $this->save($piece, $placement, $existing, [

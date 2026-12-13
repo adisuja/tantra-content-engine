@@ -9,12 +9,12 @@ Spec as markdown (headline, About, role, skills, Links table per person): https:
 - Cold calendar traffic stays on https://webinar.sellwithtantra.com/ . Same site, same Worker, no redirect: one deploy updates both domains. Never use webinar.sellwithtantra.com in organic content.
 - Consultation booking: https://crm.usetantra.com/book/tantra/ai-revops-strategy-consultation
 
-2. Short links: every link in content is a tracked short link from the Tantra CRM (go.usetantra.com/l/<code>), created per piece in campaign "LinkedIn organic: team profiles" (cmp_f427ef8e47514047be1d, channel chn_c1118abc4dc74c06a10b for LinkedIn; add a channel per other platform). Code: <key>-<short-slug>, e.g. bhaskar-funnel-leaks. The short link carries the UTMs below. Exception: when the platform needs a link preview card (a link inside the post body on LinkedIn), use the full jointantra.com UTM link, because LinkedIn cannot preview go.usetantra.com yet.
+2. Short links: every link in content is a tracked short link from the Tantra CRM (go.growthclubbuilds.com/<code>), created per piece in campaign "LinkedIn organic: team profiles" (cmp_f427ef8e47514047be1d, channel chn_c1118abc4dc74c06a10b for LinkedIn; add a channel per other platform). Code: <author initials>-<one topic word><n>, at most 10 characters, e.g. nj-workshop. The short link carries the UTMs below. Exception: when the platform needs a link preview card (a link inside the post body on LinkedIn), use the full jointantra.com UTM link, because LinkedIn cannot preview go.growthclubbuilds.com yet.
 
    UTM rule behind every link (never drop or shorten the UTMs)
-utm_source=linkedin & utm_campaign=enterprise-webinar & utm_medium=<post | comment | carousel | giveaway | company_page> & utm_content=<key>-<short-slug-of-the-piece>
-Example: https://jointantra.com/?utm_source=linkedin&utm_medium=comment&utm_campaign=enterprise-webinar&utm_content=bhaskar-funnel-leaks-carousel
-Profile short links already used (go.usetantra.com/l/<key>-fw, -fc, -ww, -wc, -aw, -ac, -rw, -rc; page tantra-aw, tantra-ac, tantra-btn), so do not reuse these codes or utm_content values: <key>-featured-workshop, <key>-featured-consultation, <key>-website-workshop, <key>-website-consultation, <key>-about-workshop, <key>-about-consultation, <key>-role-workshop, <key>-role-consultation; page: about-workshop, about-consultation, button.
+utm_source=linkedin & utm_campaign=content & utm_medium=<post | comment | carousel | giveaway | company_page> & utm_content=<short code>
+Example: https://jointantra.com/?utm_source=linkedin&utm_medium=comment&utm_campaign=content&utm_content=bh-funnel
+Profile short links already used (go.growthclubbuilds.com/<key>-fw, -fc, -ww, -wc, -aw, -ac, -rw, -rc; page tantra-aw, tantra-ac, tantra-btn), so do not reuse these codes or utm_content values: <key>-featured-workshop, <key>-featured-consultation, <key>-website-workshop, <key>-website-consultation, <key>-about-workshop, <key>-about-consultation, <key>-role-workshop, <key>-role-consultation; page: about-workshop, about-consultation, button.
 
 3. The six profiles (title, headline, cover caption)
 - Adi (key adi, linkedin.com/in/adisuja): Leading the team @ Tantra. Headline: Leading the team @ Tantra | AI RevOps that turns cold traffic into booked calls and closed revenue | 400+ brands, 21+ countries | Join my live AI RevOps workshop: link below 👇. Cover: Our AI Haunts Your Audience Until They Pay You.
@@ -34,5 +34,5 @@ Deep violet to black ground (#05060a, #2a1a7a, accent #8b6cff, gold bar #f5c76b)
 6. Every profile's Featured section has two items: workshop first, consultation second. Posts can say "link below 👇" or "in my Featured section" to point people there.
 
 7. Links in the Engine
-- Write organic links as https://jointantra.com/ (or the consultation page). When the piece is saved, the Engine replaces each link with a tracked go.usetantra.com short link made for that piece and person in the Tantra CRM, with the UTMs above. A link in a LinkedIn post body that shows a preview card keeps the full jointantra.com UTM link. Never type a go.usetantra.com code yourself.
+- Write organic links as https://jointantra.com/ (or the consultation page). When the piece is saved, the Engine replaces each link with a tracked go.growthclubbuilds.com short link made for that piece and person in the Tantra CRM, with the UTMs above. A link in a LinkedIn post body that shows a preview card keeps the full jointantra.com UTM link. Never type a go.growthclubbuilds.com code yourself.
 - Never use em dashes or en dashes.

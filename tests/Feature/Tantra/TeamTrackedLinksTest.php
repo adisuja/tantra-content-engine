@@ -34,7 +34,7 @@ function fakeTeamCrm(object $test): void
                 return ($test->teamAnswer)($r);
             }
 
-            return Http::response(['short_url' => 'https://go.usetantra.com/l/'.$r['code'], 'long_url' => $r['destination'].'?utm_source=linkedin&utm_medium=organic_social&utm_campaign=content-posts&tlid=t1', 'code' => $r['code'], 'created' => true]);
+            return Http::response(['short_url' => 'https://go.growthclubbuilds.com/'.$r['code'], 'long_url' => $r['destination'].'?utm_source=linkedin&utm_medium=organic_social&utm_campaign=content-posts&tlid=t1', 'code' => $r['code'], 'created' => true]);
         }
         if ($r->method() === 'POST' && str_ends_with($path, '/channels')) {
             return Http::response(['channel' => ['id' => 'chn_'.$r['channel']]], 201);
@@ -46,7 +46,7 @@ function fakeTeamCrm(object $test): void
             return Http::response(['asset' => ['id' => 'ast_1']], 201);
         }
         if ($r->method() === 'POST' && str_ends_with($path, '/links')) {
-            return Http::response(['id' => 'lnk_1', 'code' => $r['code'], 'short_url' => 'https://go.usetantra.com/l/'.$r['code'], 'long_url' => $r['destination']], 201);
+            return Http::response(['id' => 'lnk_1', 'code' => $r['code'], 'short_url' => 'https://go.growthclubbuilds.com/'.$r['code'], 'long_url' => $r['destination']], 201);
         }
 
         return Http::response([], 404);
@@ -91,19 +91,19 @@ it('sorts workspaces by whose tracking their links go to', function () {
 it('asks Tantra for a provisioned team\'s link, in that team\'s own tracking, never with Tantra\'s own key or campaign', function () {
     $post = teamPost($this->teamWs, $this->teamOwner, 'Our spring guide is out: https://example.org/guide?utm_source=old');
 
-    expect($post->content)->toBe('Our spring guide is out: https://go.usetantra.com/l/river-our-spring-guide-x-post');
+    expect($post->content)->toBe('Our spring guide is out: https://go.growthclubbuilds.com/ri-spring');
     expect(collect($this->calls)->pluck('path')->unique()->values()->all())->toBe(['/intake/content/links']);
     $call = collect($this->calls)->sole();
     expect($call['auth'])->toBe('Bearer intake-key')
         ->and($call['body'])->toMatchArray([
             'workspace_id' => 'ws_river_team', 'platform' => 'x', 'destination' => 'https://example.org/guide',
-            'piece_ref' => 'post:'.$post->id.':x', 'placement' => 'post', 'code' => 'river-our-spring-guide-x-post',
+            'piece_ref' => 'post:'.$post->id.':x', 'placement' => 'post', 'code' => 'ri-spring',
         ])
         ->and($call['body'])->not->toHaveKeys(['campaign_id', 'channel_id', 'append_params']);
 
     $link = TrackedLink::query()->sole();
     expect($link->workspace_id)->toBe($this->teamWs->id)
-        ->and($link->short_url)->toBe('https://go.usetantra.com/l/river-our-spring-guide-x-post')
+        ->and($link->short_url)->toBe('https://go.growthclubbuilds.com/ri-spring')
         ->and($link->shortened)->toBeTrue()
         ->and($link->crm_link_id)->toBeNull()->and($link->crm_asset_id)->toBeNull()->and($link->crm_channel_id)->toBeNull();
 
@@ -115,7 +115,7 @@ it('asks Tantra for a provisioned team\'s link, in that team\'s own tracking, ne
 it('keeps Tantra\'s own workspaces on Tantra\'s own campaign, as before', function () {
     $post = teamPost($this->tantraWs, $this->tantraOwner, 'Read this: https://example.org/notes');
 
-    expect($post->content)->toBe('Read this: https://go.usetantra.com/l/sam-read-x-post');
+    expect($post->content)->toBe('Read this: https://go.growthclubbuilds.com/sa-read');
     $paths = collect($this->calls)->pluck('path');
     expect($paths)->not->toContain('/intake/content/links')->and($paths)->toContain('/api/trk/links');
     $made = collect($this->calls)->firstWhere('path', '/api/trk/links');
@@ -136,11 +136,11 @@ it('leaves the link as it is when the team has tracking off, and tries the next 
     $post = teamPost($this->teamWs, $this->teamOwner, 'Read this: https://example.org/notes');
     expect($post->content)->toBe('Read this: https://example.org/notes')->and(TrackedLink::query()->count())->toBe(0);
 
-    $this->teamAnswer = fn (Request $r) => $r['code'] === 'river-read-x-post'
+    $this->teamAnswer = fn (Request $r) => $r['code'] === 'ri-read'
         ? Http::response(['error' => 'taken', 'code' => 'code_taken'], 409)
-        : Http::response(['short_url' => 'https://go.usetantra.com/l/'.$r['code'], 'long_url' => null, 'code' => $r['code'], 'created' => true]);
+        : Http::response(['short_url' => 'https://go.growthclubbuilds.com/'.$r['code'], 'long_url' => null, 'code' => $r['code'], 'created' => true]);
     $other = teamPost($this->teamWs, $this->teamOwner, 'Read this: https://example.org/more');
-    expect($other->content)->toBe('Read this: https://go.usetantra.com/l/river-read-x-post-2');
+    expect($other->content)->toBe('Read this: https://go.growthclubbuilds.com/ri-read2');
 });
 
 it('uses the full link Tantra made for a LinkedIn preview card, and knows it as tracked next time', function () {

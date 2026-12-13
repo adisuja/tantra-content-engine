@@ -28,6 +28,7 @@ use App\Tantra\Composer\MakeComposerThread;
 use App\Tantra\Console\AgentJobsCommand;
 use App\Tantra\Console\AiConnectorCommand;
 use App\Tantra\Console\BoostConsentBackfillCommand;
+use App\Tantra\Console\ChannelProfilesCommand;
 use App\Tantra\Console\CheckConnectorsCommand;
 use App\Tantra\Console\ClerkUnlinkCommand;
 use App\Tantra\Console\CollectMetricsCommand;
@@ -44,6 +45,7 @@ use App\Tantra\Console\ManualTasksCommand;
 use App\Tantra\Console\MapProfileCommand;
 use App\Tantra\Console\MembersOpenAccessCommand;
 use App\Tantra\Console\ReconnectRemindersCommand;
+use App\Tantra\Console\RemakeLinksCommand;
 use App\Tantra\Console\ReportAiUsageCommand;
 use App\Tantra\Console\RepurposeCadenceCommand;
 use App\Tantra\Console\RoadmapKeyCommand;
@@ -281,6 +283,8 @@ class TantraServiceProvider extends ServiceProvider
             // Mondays 04:21 UTC: each published post moves to its next network (PRD 25.10).
             $schedule->command('tantra:repurpose-cadence')->weeklyOn(1, '04:21')->withoutOverlapping();
             $schedule->command('tantra:linkedin-sync')->everyFifteenMinutes()->withoutOverlapping();
+            // Photo and headline of every Unipile LinkedIn channel, matched to a teammate or not (only those due).
+            $schedule->command('tantra:channel-profiles')->everyFifteenMinutes()->withoutOverlapping();
             // Every account connected in Tantra becomes a channel (PRD engine channels, 2026-11-13).
             $schedule->command('tantra:sync-channels')->everyFifteenMinutes()->withoutOverlapping();
             // Post and page numbers (PRD 10.6).
@@ -293,7 +297,7 @@ class TantraServiceProvider extends ServiceProvider
         });
 
         if ($this->app->runningInConsole()) {
-            $this->commands([AiConnectorCommand::class, CheckConnectorsCommand::class, CollectMetricsCommand::class, CreateOwnerCommand::class, DailyDigestCommand::class, BillingTickCommand::class, MapProfileCommand::class, InviteTeammateCommand::class, ZernioConnectCommand::class, ManualTasksCommand::class, TeamAccountsCommand::class, TeamAccountCommand::class, ClerkUnlinkCommand::class, MembersOpenAccessCommand::class, LinkedInSyncCommand::class, AgentJobsCommand::class, RepurposeCadenceCommand::class, GiveawayRepliesCommand::class, EngagementBackfillCommand::class, HealthCommand::class, HeartbeatCommand::class, ReconnectRemindersCommand::class, SyncChannelsCommand::class, RoadmapKeyCommand::class, TrackLinksCommand::class, ReportAiUsageCommand::class, GatewayKeyUsageCommand::class, RoutesJsonCommand::class, BoostConsentBackfillCommand::class]);
+            $this->commands([AiConnectorCommand::class, CheckConnectorsCommand::class, CollectMetricsCommand::class, CreateOwnerCommand::class, DailyDigestCommand::class, BillingTickCommand::class, MapProfileCommand::class, InviteTeammateCommand::class, ZernioConnectCommand::class, ManualTasksCommand::class, TeamAccountsCommand::class, TeamAccountCommand::class, ClerkUnlinkCommand::class, MembersOpenAccessCommand::class, LinkedInSyncCommand::class, ChannelProfilesCommand::class, AgentJobsCommand::class, RepurposeCadenceCommand::class, GiveawayRepliesCommand::class, EngagementBackfillCommand::class, HealthCommand::class, HeartbeatCommand::class, ReconnectRemindersCommand::class, SyncChannelsCommand::class, RoadmapKeyCommand::class, TrackLinksCommand::class, RemakeLinksCommand::class, ReportAiUsageCommand::class, GatewayKeyUsageCommand::class, RoutesJsonCommand::class, BoostConsentBackfillCommand::class]);
         }
 
         if ($this->app->environment('production') && config('tantra.lean_workers.enabled')) {
