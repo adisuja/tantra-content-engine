@@ -25,6 +25,7 @@ use App\Tantra\Channels\ConnectFailures;
 use App\Tantra\Channels\CrmConnectLink;
 use App\Tantra\Composer\TantraMetaRules;
 use App\Tantra\Notify\Mirror\SendContentChange;
+use App\Tantra\Zernio\ZernioAccounts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -147,6 +148,9 @@ class GatewayChannelsController extends Controller
             return response()->json(['message' => $e->getMessage(), 'code' => 'queue_busy'], Response::HTTP_CONFLICT);
         }
 
+        // tantra: a channel connected through Zernio is deleted there too, so its monthly charge stops.
+        ZernioAccounts::forgetAtZernio($channel);
+
         return response()->json(['message' => 'Disconnected.']);
     }
 
@@ -156,7 +160,8 @@ class GatewayChannelsController extends Controller
         $this->authorize('view', $channel);
         $platform = $channel->platform;
 
-        $options = match ($platform) {
+        // tantra: a channel connected through Zernio has no token for the network's own API (boards and creator info come later).
+        $options = ZernioAccounts::managed($channel) && in_array($platform, [Platform::Pinterest, Platform::TikTok], true) ? [] : match ($platform) {
             Platform::Pinterest => ['boards' => $this->attempt(fn () => ListPinterestBoards::execute($channel))],
             Platform::YouTube => [
                 'title' => ['required' => true, 'max' => 100],

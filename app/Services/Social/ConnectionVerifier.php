@@ -21,6 +21,7 @@ use App\Exceptions\Social\YouTubePublishException;
 use App\Exceptions\TokenExpiredException;
 use App\Models\SocialAccount;
 use App\Tantra\Unipile\UnipileVerifier; // tantra:
+use App\Tantra\Zernio\ZernioAccounts; // tantra:
 use App\Tantra\Zernio\ZernioVerifier; // tantra:
 use App\Services\Social\Discord\DiscordClient;
 use App\Services\Social\Mastodon\MastodonApi;
@@ -73,6 +74,11 @@ class ConnectionVerifier
      */
     public function verify(SocialAccount $account): bool
     {
+        // tantra: a channel connected through Zernio holds no token of its own: Zernio checks it.
+        if (ZernioAccounts::managed($account)) {
+            return ZernioVerifier::verify($account);
+        }
+
         $this->assertConnectionConfigured($account);
 
         // Hard-expired tokens cannot make API calls — refresh is mandatory.
@@ -199,6 +205,10 @@ class ConnectionVerifier
      */
     public function verifyAccessToken(SocialAccount $account): bool
     {
+        if (ZernioAccounts::managed($account)) { // tantra:
+            return ZernioVerifier::verify($account);
+        }
+
         return $this->callVerifyEndpoint($account);
     }
 
@@ -242,6 +252,13 @@ class ConnectionVerifier
      */
     public function refreshToken(SocialAccount $account): bool
     {
+        // tantra: Zernio refreshes the tokens of the channels it manages; here it is only checked.
+        if (ZernioAccounts::managed($account)) {
+            ZernioVerifier::verify($account);
+
+            return false;
+        }
+
         $lock = Cache::lock("token_refresh:{$account->id}", self::REFRESH_LOCK_SECONDS);
 
         if (! $lock->get()) {

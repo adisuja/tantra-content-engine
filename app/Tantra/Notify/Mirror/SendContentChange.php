@@ -10,6 +10,7 @@ use App\Models\SocialAccount;
 use App\Tantra\Crm\CrmPostPresenter;
 use App\Tantra\Repurpose\Reposts;
 use App\Tantra\Review\Models\ReviewItem;
+use App\Tantra\Zernio\ZernioAccounts;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -163,6 +164,10 @@ final class SendContentChange implements ShouldQueue
             'network' => Reposts::NETWORK_OF[$c->platform->value] ?? $c->platform->value,
             'workspace' => $c->workspace?->name,
             'connected' => $c->status === AccountStatus::Connected,
+            // Zernio connections PRD P1: which channels run through Zernio.
+            'via' => ZernioAccounts::managed($c) ? ZernioAccounts::VIA : null,
+            'zernio_account_id' => ZernioAccounts::managed($c) ? ZernioAccounts::accountId($c) : null,
+            'connected_at' => $c->created_at?->toIso8601String(),
         ];
     }
 
