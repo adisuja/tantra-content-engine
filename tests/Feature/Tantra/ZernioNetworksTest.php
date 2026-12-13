@@ -89,22 +89,22 @@ describe('platforms', function () {
             ->and(ContentType::RedditPost->platform())->toBe(Platform::Reddit);
     });
 
-    it('never offers them as native cards in the Engine, and turns them on with Zernio', function (Platform $platform) {
+    it('never offers them as native cards in the Engine', function (Platform $platform) {
         expect($platform->isZernioOnly())->toBeTrue()
             ->and($platform->isConnectable())->toBeFalse();
     })->with([Platform::Snapchat, Platform::WhatsApp, Platform::Slack, Platform::Reddit]);
 
     it('keeps Reddit and Snapchat off until Zernio offers them', function () {
-        expect(Platform::Slack->isEnabled())->toBeTrue()
-            ->and(Platform::WhatsApp->isEnabled())->toBeTrue()
-            ->and(Platform::Reddit->isEnabled())->toBeFalse()
-            ->and(Platform::Snapchat->isEnabled())->toBeFalse();
+        expect(ZernioAccounts::available('slack'))->toBeTrue()
+            ->and(ZernioAccounts::available(Platform::WhatsApp))->toBeTrue()
+            ->and(ZernioAccounts::available('reddit'))->toBeFalse()
+            ->and(ZernioAccounts::available(Platform::Snapchat))->toBeFalse();
 
         config(['tantra.zernio.unavailable' => 'reddit']);
-        expect(Platform::Snapchat->isEnabled())->toBeTrue();
+        expect(ZernioAccounts::available('snapchat'))->toBeTrue();
 
         config(['tantra.zernio.key' => null]);
-        expect(Platform::Slack->isEnabled())->toBeFalse();
+        expect(ZernioAccounts::available('slack'))->toBeFalse();
     });
 
     it('labels every new content type and ships every new logo', function () {

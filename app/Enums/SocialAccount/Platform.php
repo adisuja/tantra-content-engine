@@ -11,7 +11,6 @@ use App\Support\Hashtags;
 use App\Support\Social\XPoll;
 use App\Tantra\Channels\ChannelApps;
 use App\Tantra\LinkedIn\LinkedInPoll;
-use App\Tantra\Zernio\ZernioAccounts;
 use Illuminate\Support\Str;
 
 enum Platform: string
@@ -544,11 +543,6 @@ enum Platform: string
 
     public function isEnabled(): bool
     {
-        // tantra: a Zernio-only network is on when Zernio is set up and offers it (ZernioAccounts::available).
-        if ($this->isZernioOnly()) {
-            return ZernioAccounts::available($this);
-        }
-
         return (bool) config(
             "trypost.platforms.{$this->value}.enabled",
             env(match ($this) {
