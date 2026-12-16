@@ -38,6 +38,7 @@ use App\Support\Social\PublishCheckpoint; // tantra:
 use App\Support\Social\ThreadProgress;
 use App\Support\Social\TikTokPhotoDerivativeCleaner;
 use App\Support\ThreadReplies;
+use App\Tantra\LinkedIn\DuplicatePostGuard;
 use App\Tantra\Ops\StubPublisher;
 use App\Tantra\Unipile\UnipilePublisher;
 use App\Tantra\Zernio\ZernioAccounts;
@@ -120,6 +121,10 @@ class PublishToSocialPlatform implements ShouldBeUnique, ShouldQueue
         }
 
         if ($this->failForInvalidMedia()) {
+            return;
+        }
+
+        if ($this->failForDuplicateText()) {
             return;
         }
 
@@ -297,6 +302,36 @@ class PublishToSocialPlatform implements ShouldBeUnique, ShouldQueue
         $this->failAndFinalize((string) array_first($errors), $this->failureContext([
             'reason' => 'media_invalid',
             'category' => ErrorCategory::MediaFormat->value,
+        ]));
+
+        return true;
+    }
+
+    /**
+     * tantra: a LinkedIn post whose text is already on the same profile (posted
+     * by the Engine in any workspace, or by anything else on LinkedIn) is closed
+     * as failed instead of going out a second time (16 Dec 2026).
+     */
+    private function failForDuplicateText(): bool
+    {
+        $duplicate = app(DuplicatePostGuard::class)->duplicateOf($this->post);
+
+        if ($duplicate === null) {
+            return false;
+        }
+
+        Log::warning('tantra: LinkedIn duplicate not published', [
+            'post_id' => $this->post->id,
+            'platform' => $this->post->platform->value,
+            ...array_diff_key($duplicate, ['message' => true]),
+        ]);
+
+        $this->failAndFinalize($duplicate['message'], $this->failureContext([
+            'reason' => 'duplicate_text',
+            'category' => ErrorCategory::ContentPolicy->value,
+            'duplicate_source' => $duplicate['source'],
+            'duplicate_url' => $duplicate['url'],
+            'duplicate_post_id' => $duplicate['post_id'] ?? null,
         ]));
 
         return true;

@@ -145,12 +145,13 @@ class UnipileClient
      * each with reactions_counter, comments_counter, reposts_counter and
      * analytics.impressions_counter, plus the cursor of the next page. Failures come
      * back as the response, so Insights can tell a busy account from a dropped one.
+     * A timeout (seconds) shortens the wait for a caller that must not hold a publish up.
      */
-    public function ownPosts(string $accountId, int $limit = 50, ?string $cursor = null): Response
+    public function ownPosts(string $accountId, int $limit = 50, ?string $cursor = null, ?int $timeout = null): Response
     {
         $query = http_build_query(array_filter(['limit' => $limit, 'cursor' => $cursor], fn ($value): bool => $value !== null && $value !== ''));
 
-        return $this->get("/{$accountId}/users/me/posts?{$query}", allowFailure: true);
+        return $this->send('get', "/{$accountId}/users/me/posts?{$query}", null, true, $timeout);
     }
 
     /**
@@ -259,14 +260,15 @@ class UnipileClient
     }
 
     /** @param array<string, mixed>|null $body */
-    private function send(string $method, string $path, ?array $body, bool $allowFailure): Response
+    private function send(string $method, string $path, ?array $body, bool $allowFailure, ?int $timeout = null): Response
     {
         if (! self::configured()) {
             throw new RuntimeException('Unipile is not configured (UNIPILE_DSN, UNIPILE_API_KEY).');
         }
 
         try {
-            $response = $this->request()->{$method}(rtrim((string) config('tantra.unipile.dsn'), '/').$path, $body);
+            $request = $timeout === null ? $this->request() : $this->request()->timeout($timeout)->connectTimeout(min($timeout, 3));
+            $response = $request->{$method}(rtrim((string) config('tantra.unipile.dsn'), '/').$path, $body);
         } catch (ConnectionException $e) {
             throw new PlatformUnavailableException('Unipile is unreachable: '.$e->getMessage());
         }
