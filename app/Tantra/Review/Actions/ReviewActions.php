@@ -147,15 +147,7 @@ final class ReviewActions
     {
         ReviewGate::assertReviewOwnerUnlessCrm($user, $item);
         self::assertStatus($item, [ReviewStatus::Approved, ReviewStatus::Scheduled, ReviewStatus::Failed]);
-
-        try {
-            $at = CarbonImmutable::parse($scheduledAt)->utc();
-        } catch (\Throwable) {
-            throw ValidationException::withMessages(['scheduled_at' => 'Give the new time as a date and time.']);
-        }
-        if ($at->lte(now()->addMinutes(2))) {
-            throw ValidationException::withMessages(['scheduled_at' => 'Pick a time in the future.']);
-        }
+        $item->loadMissing('workspace');
 
         $posts = $item->posts();
         if ($posts->contains(fn (Post $p): bool => in_array($p->status, [PostStatus::Published, PostStatus::Publishing], true))) {
@@ -165,27 +157,63 @@ final class ReviewActions
         if ($movable->isEmpty()) {
             throw ValidationException::withMessages(['review' => 'There is no post to move.']);
         }
+        $channelIds = $movable->pluck('social_account_id')->filter()->unique()->values()->all();
+        $channel = $channelIds === [] ? null : SocialAccount::query()->find($channelIds[0]);
+        $zone = self::zone($item, $channel);
 
-        DB::transaction(function () use ($movable, $at): void {
-            foreach ($movable as $post) {
-                $post->forceFill([
-                    'status' => PostStatus::Scheduled,
-                    'scheduled_at' => $at,
-                    'schedule_mode' => ScheduleMode::Custom,
-                    'publish_status' => PublishStatus::Pending,
-                    'error_message' => null,
-                    'error_context' => null,
-                    'retry_at' => null,
-                ])->save();
+        // A time with no offset is the item's own local time (what the person picked), never UTC.
+        try {
+            $raw = trim($scheduledAt);
+            $hasOffset = preg_match('/(Z|[+-]\d{2}:?\d{2})$/i', $raw) === 1;
+            $at = ($hasOffset ? CarbonImmutable::parse($raw) : CarbonImmutable::parse($raw, $zone))->utc();
+        } catch (\Throwable) {
+            throw ValidationException::withMessages(['scheduled_at' => 'Give the new time as a date and time.']);
+        }
+        if ($at->lte(now()->addMinutes(2))) {
+            throw ValidationException::withMessages(['scheduled_at' => 'Pick a time in the future.']);
+        }
+        if ($at->gt(now()->addYear())) {
+            throw ValidationException::withMessages(['scheduled_at' => 'Pick a time within the next year.']);
+        }
+        if ($item->cta_date !== null && $at->setTimezone($zone)->toDateString() >= $item->cta_date->toDateString()) {
+            $message = 'That time is on or after the event. Pick an earlier time or swap to the fallback CTA.';
+            $item->record(EventKind::Comment, null, $message, ['blocked' => 'cta_date']);
+            throw ValidationException::withMessages(['review' => $message]);
+        }
+
+        return ReflowChannelQueue::withLock($channelIds, function () use ($user, $item, $movable, $at, $zone): array {
+            $ids = $movable->pluck('id')->all();
+            foreach (array_unique($movable->pluck('social_account_id')->filter()->all()) as $channelId) {
+                // The same slot check approve makes: another post (or a hand-posted poll) already holds this minute.
+                $taken = Post::query()->occupyingSlotsOn($channelId, now())->where('scheduled_at', $at)->whereNotIn('posts.id', $ids)->exists()
+                    || isset(ManualTask::heldSlotsOn($channelId, now())[$at->getTimestamp()]);
+                if ($taken) {
+                    throw ValidationException::withMessages(['scheduled_at' => 'Another post already goes out on this channel at that time. Pick another time.']);
+                }
             }
+
+            $local = $at->setTimezone($zone)->format('D j M H:i');
+            DB::transaction(function () use ($user, $item, $movable, $at, $local): void {
+                // The item moves first, so the post listener sees nothing to change and only one event is logged.
+                $item->slot_fallback = false;
+                $item->review_status = ReviewStatus::Scheduled;
+                $item->save();
+                foreach ($movable as $post) {
+                    $post->forceFill([
+                        'status' => PostStatus::Scheduled,
+                        'scheduled_at' => $at,
+                        'schedule_mode' => ScheduleMode::Custom,
+                        'publish_status' => PublishStatus::Pending,
+                        'error_message' => null,
+                        'error_context' => null,
+                        'retry_at' => null,
+                    ])->save();
+                }
+                $item->record(EventKind::Comment, $user, 'Moved to '.$local.'.', ['scheduled_at' => $at->toIso8601String(), 'rescheduled' => true]);
+            });
+
+            return ['status' => ReviewStatus::Scheduled->value, 'scheduled_at' => $at->toIso8601String(), 'message' => 'Scheduled for '.$local.'.'];
         });
-
-        $item->slot_fallback = false;
-        $item->review_status = ReviewStatus::Scheduled;
-        $item->save();
-        $item->record(EventKind::Comment, $user, 'Moved to '.$at->setTimezone(self::zone($item, null))->format('D j M H:i').'.', ['scheduled_at' => $at->toIso8601String(), 'rescheduled' => true]);
-
-        return ['status' => ReviewStatus::Scheduled->value, 'scheduled_at' => $at->toIso8601String(), 'message' => 'Scheduled for '.$at->setTimezone(self::zone($item, null))->format('D j M H:i').'.'];
     }
 
     public static function unapprove(User $user, ReviewItem $item): void
@@ -232,7 +260,8 @@ final class ReviewActions
     {
         ReviewGate::assertReviewOwnerUnlessCrm($user, $item);
 
-        if (in_array($item->review_status, [ReviewStatus::Scheduled, ReviewStatus::Published], true)) {
+        // A failed item still holds a post that can be retried or moved: unapprove it first, which returns it to a draft.
+        if (in_array($item->review_status, [ReviewStatus::Scheduled, ReviewStatus::Published, ReviewStatus::Failed], true)) {
             throw ValidationException::withMessages(['review' => 'Unapprove it first.']);
         }
 

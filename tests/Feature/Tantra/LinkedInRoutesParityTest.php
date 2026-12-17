@@ -91,7 +91,9 @@ test('unipile sends the document title cut to 58 characters on a PDF post', func
         'media' => [['id' => 'd1', 'path' => 'media/deck.pdf', 'url' => 'https://example.com/deck.pdf', 'mime_type' => 'application/pdf', 'original_filename' => 'deck.pdf']],
     ]));
 
-    Http::assertSent(fn (Request $r): bool => mb_strlen($r['document_title']) === UnipilePublisher::DOCUMENT_TITLE_MAX
-        && str_starts_with($r['document_title'], 'Revenue playbook')
+    // Unipile v2 takes the title under specifics.linkedin (Create a Post reference), not top level.
+    Http::assertSent(fn (Request $r): bool => mb_strlen((string) data_get($r->data(), 'specifics.linkedin.document_title')) === UnipilePublisher::DOCUMENT_TITLE_MAX
+        && str_starts_with((string) data_get($r->data(), 'specifics.linkedin.document_title'), 'Revenue playbook')
+        && ! isset($r['document_title'])
         && ! isset($r['external_link']));
 });

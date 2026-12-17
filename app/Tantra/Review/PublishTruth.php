@@ -8,10 +8,12 @@ use App\Actions\Post\FinalizePostPublication;
 use App\Enums\Post\Status as PostStatus;
 use App\Models\Post;
 use App\Tantra\Billing\PublishingGate;
+use App\Tantra\Repurpose\WeeklyCadence;
 use App\Tantra\Review\Enums\EventKind;
 use App\Tantra\Review\Enums\ReviewStatus;
 use App\Tantra\Review\Models\ReviewItem;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -139,9 +141,29 @@ final class PublishTruth
                 default => 'Back on the schedule.',
             };
             $item->record(EventKind::Comment, null, $note, array_filter(['publish_state' => $target->value, 'post_url' => $url]));
+            if ($target === ReviewStatus::Published) {
+                WeeklyCadence::baseline($item);
+            }
         });
 
         return true;
+    }
+
+    /** Cache key the scheduler (posts:process-scheduled) stamps on every run. */
+    public const string SCHEDULER_HEARTBEAT = 'tantra:scheduler:heartbeat';
+
+    /** Called at the start of every posts:process-scheduled run. */
+    public static function markSchedulerAlive(): void
+    {
+        Cache::put(self::SCHEDULER_HEARTBEAT, now()->getTimestamp(), now()->addMinutes(10));
+    }
+
+    /** True when the scheduler ran in the last 2 minutes, so a still-scheduled late post is really stuck. */
+    public static function schedulerAlive(): bool
+    {
+        $at = Cache::get(self::SCHEDULER_HEARTBEAT);
+
+        return is_numeric($at) && (int) $at >= now()->subMinutes(2)->getTimestamp();
     }
 
     /**
@@ -159,22 +181,30 @@ final class PublishTruth
             return [];
         }
 
+        $schedulerAlive = self::schedulerAlive();
         $marked = [];
         Post::query()
             ->whereIn('post_group_id', $groups)
             ->whereIn('status', [PostStatus::Scheduled->value, PostStatus::PendingApproval->value])
             ->where('scheduled_at', '<', now()->subMinutes(self::MISSED_AFTER_MINUTES))
             ->orderBy('scheduled_at')
-            ->each(function (Post $post) use ($dryRun, &$marked): void {
-                if ($post->status === PostStatus::Scheduled && ! PublishingGate::allows($post->workspace_id)) {
+            ->each(function (Post $post) use ($dryRun, $schedulerAlive, &$marked): void {
+                // A scheduled post is the scheduler's to send: it publishes any late one on its next run, so only fail
+                // it when the scheduler is demonstrably running (it would have claimed the post) and the plan allows it.
+                if ($post->status === PostStatus::Scheduled && (! $schedulerAlive || ! PublishingGate::allows($post->workspace_id))) {
                     return;
                 }
                 $marked[] = $post->id;
                 if ($dryRun) {
                     return;
                 }
-                $claimed = Post::query()->whereKey($post->id)->whereIn('status', [PostStatus::Scheduled->value, PostStatus::PendingApproval->value])->exists();
-                if (! $claimed) {
+                // Atomic claim, the same way the scheduler claims a due post (scheduled to publishing): whichever
+                // runs first wins, so a post the scheduler is sending this minute is never also failed here.
+                $claimed = Post::query()->whereKey($post->id)->where('status', $post->status->value)
+                    ->update(['status' => PostStatus::Publishing->value]);
+                if ($claimed !== 1) {
+                    array_pop($marked);
+
                     return;
                 }
                 $message = $post->status === PostStatus::PendingApproval ? self::MISSED_NOT_RELEASED : self::MISSED_NOT_SENT;

@@ -238,19 +238,21 @@ class UnipileClient
         }
 
         $url = rtrim((string) config('tantra.unipile.dsn'), '/')."/{$accountId}/posts";
+        $payload = self::v2PostBody($payload);
         $attachments = (array) ($payload['attachments'] ?? []);
         $raw = array_sum(array_map(fn (array $a): int => (int) ($a['size'] ?? strlen((string) ($a['bytes'] ?? ''))), $attachments));
 
         // 17 Dec 2026: an 8 page carousel as base64 JSON is over Unipile's body limit ("Use multipart body to send
-        // larger files"). Large media goes as multipart/form-data; everything else keeps the JSON body that works today.
+        // larger files"). Large media goes as multipart/form-data, in the shape Unipile documents for v2 (API usage,
+        // Sending Files): files as indexed parts attachments[0], attachments[1], ... and nested fields as bracket keys
+        // (specifics[linkedin][document_title]). Everything else keeps the JSON body that works today.
         if ($raw > self::JSON_MEDIA_MAX_BYTES) {
             $request = Http::withHeaders(['X-API-KEY' => (string) config('tantra.unipile.key')])->acceptJson()->timeout(240)->asMultipart();
-            foreach ($attachments as $a) {
-                $request = $request->attach('attachments', (string) $a['bytes'], (string) $a['filename'], ['Content-Type' => (string) $a['content_type']]);
+            foreach (array_values($attachments) as $i => $a) {
+                $request = $request->attach("attachments[{$i}]", (string) $a['bytes'], (string) $a['filename'], ['Content-Type' => (string) $a['content_type']]);
             }
-            $fields = array_filter(Arr::except($payload, ['attachments']), fn ($v): bool => $v !== null && $v !== '');
 
-            return $request->post($url, array_map(fn ($v): string => (string) $v, $fields));
+            return $request->post($url, self::formFields(Arr::except($payload, ['attachments'])));
         }
 
         if ($attachments !== []) {
@@ -262,6 +264,50 @@ class UnipileClient
         }
 
         return $this->request()->timeout(180)->post($url, $payload);
+    }
+
+    /**
+     * The v2 Create a Post body: the document title lives in specifics.linkedin.document_title (v1 took it top level),
+     * and empty values are dropped.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public static function v2PostBody(array $payload): array
+    {
+        $title = $payload['document_title'] ?? null;
+        unset($payload['document_title']);
+        if (is_string($title) && trim($title) !== '') {
+            $payload['specifics']['linkedin']['document_title'] = mb_substr(trim($title), 0, 58);
+        }
+
+        return array_filter($payload, fn ($v): bool => $v !== null && $v !== '' && $v !== []);
+    }
+
+    /**
+     * Flattens nested fields into multipart form names with bracket keys (specifics[linkedin][document_title]).
+     * Booleans go as true or false.
+     *
+     * @param  array<string, mixed>  $fields
+     * @return array<string, string>
+     */
+    public static function formFields(array $fields, string $prefix = ''): array
+    {
+        $out = [];
+        foreach ($fields as $key => $value) {
+            $name = $prefix === '' ? (string) $key : "{$prefix}[{$key}]";
+            if ($value === null || $value === '') {
+                continue;
+            }
+            if (is_array($value)) {
+                $out += self::formFields($value, $name);
+
+                continue;
+            }
+            $out[$name] = is_bool($value) ? ($value ? 'true' : 'false') : (string) $value;
+        }
+
+        return $out;
     }
 
     /**

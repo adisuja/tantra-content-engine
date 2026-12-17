@@ -183,12 +183,12 @@ it('lets a duplicated post publish again instead of reusing the old LinkedIn pos
     expect(Arr::except($meta, PostPlatformMetaRules::SYSTEM_KEYS))->toBe(['thread_replies' => [['text' => 'hi']]]);
 });
 
-it('moves a teammate whose Unipile account is gone to their one live account with the same name, and never touches a working id', function () {
-    MemberProfile::query()->whereKey($this->ben->id)->update(['unipile_account_id' => 'acc_ben_dead']);
+it('moves a teammate whose Unipile account is gone to the live account with their own LinkedIn member id, and never touches a working id', function () {
+    MemberProfile::query()->whereKey($this->ben->id)->update(['unipile_account_id' => 'acc_ben_dead', 'linkedin_member_id' => 'ACoBEN']);
     Http::fake([
         'unipile.test/v2/accounts*' => Http::response(['data' => [
-            ['id' => 'acc_adi', 'name' => 'Adithya Murali', 'type' => 'LINKEDIN', 'status' => 'running'],
-            ['id' => 'acc_ben_live', 'name' => 'Ben Basil Tomy', 'type' => 'LINKEDIN', 'status' => 'running'],
+            ['id' => 'acc_adi', 'name' => 'Adithya Murali', 'type' => 'LINKEDIN', 'status' => 'running', 'user_id' => 'ACoADI'],
+            ['id' => 'acc_ben_live', 'name' => 'Ben B. Tomy', 'type' => 'LINKEDIN', 'status' => 'running', 'user_id' => 'ACoBEN'],
         ]]),
         'api.tantra.test/api/v1/channels/accounts' => Http::response([]),
     ]);
@@ -200,13 +200,12 @@ it('moves a teammate whose Unipile account is gone to their one live account wit
         ->and(MemberProfile::query()->find($this->adi->id)->unipile_account_id)->toBe('acc_adi');
 });
 
-it('leaves a gone teammate alone when two live accounts carry their name', function () {
-    MemberProfile::query()->whereKey($this->ben->id)->update(['unipile_account_id' => 'acc_ben_dead']);
+it('never moves a gone teammate to a namesake account with another LinkedIn member id', function () {
+    MemberProfile::query()->whereKey($this->ben->id)->update(['unipile_account_id' => 'acc_ben_dead', 'linkedin_member_id' => 'ACoBEN']);
     Http::fake([
         'unipile.test/v2/accounts*' => Http::response(['data' => [
-            ['id' => 'acc_adi', 'name' => 'Adithya Murali', 'type' => 'LINKEDIN', 'status' => 'running'],
-            ['id' => 'acc_ben_1', 'name' => 'Ben Basil Tomy', 'type' => 'LINKEDIN', 'status' => 'running'],
-            ['id' => 'acc_ben_2', 'name' => 'Ben Basil Tomy', 'type' => 'LINKEDIN', 'status' => 'running'],
+            ['id' => 'acc_adi', 'name' => 'Adithya Murali', 'type' => 'LINKEDIN', 'status' => 'running', 'user_id' => 'ACoADI'],
+            ['id' => 'acc_client_ben', 'name' => 'Ben Basil Tomy', 'type' => 'LINKEDIN', 'status' => 'running', 'user_id' => 'ACoSTRANGER'],
         ]]),
         'api.tantra.test/api/v1/channels/accounts' => Http::response([]),
     ]);
@@ -214,4 +213,37 @@ it('leaves a gone teammate alone when two live accounts carry their name', funct
     $this->artisan('tantra:sync-channels')->assertSuccessful();
 
     expect(MemberProfile::query()->find($this->ben->id)->unipile_account_id)->toBe('acc_ben_dead');
+});
+
+it('never repairs a gone teammate with no stored LinkedIn member id, even when the name matches', function () {
+    MemberProfile::query()->whereKey($this->ben->id)->update(['unipile_account_id' => 'acc_ben_dead', 'linkedin_member_id' => null]);
+    Http::fake([
+        'unipile.test/v2/accounts*' => Http::response(['data' => [
+            ['id' => 'acc_adi', 'name' => 'Adithya Murali', 'type' => 'LINKEDIN', 'status' => 'running', 'user_id' => 'ACoADI'],
+            ['id' => 'acc_ben_live', 'name' => 'Ben Basil Tomy', 'type' => 'LINKEDIN', 'status' => 'running', 'user_id' => 'ACoBEN'],
+        ]]),
+        'api.tantra.test/api/v1/channels/accounts' => Http::response([]),
+    ]);
+
+    $this->artisan('tantra:sync-channels')->assertSuccessful();
+
+    expect(MemberProfile::query()->find($this->ben->id)->unipile_account_id)->toBe('acc_ben_dead');
+});
+
+it('never lets two gone profiles take the same live account', function () {
+    MemberProfile::query()->whereKey($this->ben->id)->update(['unipile_account_id' => 'acc_ben_dead', 'linkedin_member_id' => 'ACoBEN']);
+    $twin = User::factory()->create(['account_id' => $this->adi->account_id, 'name' => 'Ben Old Login']);
+    MemberProfile::query()->create(['user_id' => $twin->id, 'unipile_account_id' => 'acc_ben_older', 'linkedin_member_id' => 'ACoBEN']);
+    Http::fake([
+        'unipile.test/v2/accounts*' => Http::response(['data' => [
+            ['id' => 'acc_adi', 'name' => 'Adithya Murali', 'type' => 'LINKEDIN', 'status' => 'running', 'user_id' => 'ACoADI'],
+            ['id' => 'acc_ben_live', 'name' => 'Ben Basil Tomy', 'type' => 'LINKEDIN', 'status' => 'running', 'user_id' => 'ACoBEN'],
+        ]]),
+        'api.tantra.test/api/v1/channels/accounts' => Http::response([]),
+    ]);
+
+    $this->artisan('tantra:sync-channels')->assertSuccessful();
+
+    $ids = MemberProfile::query()->whereIn('user_id', [$this->ben->id, $twin->id])->pluck('unipile_account_id')->all();
+    expect(collect($ids)->filter(fn ($id) => $id === 'acc_ben_live')->count())->toBe(1);
 });

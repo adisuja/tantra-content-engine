@@ -121,7 +121,7 @@ final class ReviewFeed
             'waiting_on_other' => $open && ! $owner,
             'can_approve' => $acts && $open,
             'can_edit' => $acts && $open,
-            'can_reject' => $acts && ! in_array($i->review_status, [ReviewStatus::Scheduled, ReviewStatus::Published, ReviewStatus::Rejected], true),
+            'can_reject' => $acts && ! in_array($i->review_status, [ReviewStatus::Scheduled, ReviewStatus::Published, ReviewStatus::Failed, ReviewStatus::Rejected], true),
         ];
     }
 

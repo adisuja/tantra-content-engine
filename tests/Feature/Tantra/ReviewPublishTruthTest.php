@@ -19,6 +19,7 @@ use App\Tantra\Review\Models\WorkspaceSettings;
 use App\Tantra\Review\PublishTruth;
 use App\Tantra\Review\ReviewGate;
 use Carbon\CarbonImmutable;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\ValidationException;
 
@@ -136,6 +137,7 @@ it('reschedules a missed post to a new time with the error cleared, and refuses 
     ReviewActions::approve($this->owner, $item);
     $post = truthPost($item);
     $this->travelTo($post->scheduled_at->addMinutes(20));
+    PublishTruth::markSchedulerAlive();
     PublishTruth::sweepMissed();
     expect($item->refresh()->review_status)->toBe(ReviewStatus::Failed);
 
@@ -168,6 +170,7 @@ it('unapproves a failed post back to an editable draft', function () {
     ReviewActions::approve($this->owner, $item);
     $post = truthPost($item);
     $this->travelTo($post->scheduled_at->addMinutes(20));
+    PublishTruth::markSchedulerAlive();
     PublishTruth::sweepMissed();
 
     ReviewActions::unapprove($this->owner, $item->refresh());
@@ -194,4 +197,78 @@ it('releases only future stuck posts in the backfill, and reports what it did', 
     $this->artisan('tantra:review-truth --missed --sync')->assertSuccessful();
     expect(truthPost($past)->status)->toBe(PostStatus::Failed)
         ->and($past->refresh()->review_status)->toBe(ReviewStatus::Failed);
+});
+
+it('never fails a late scheduled post while the scheduler is not known to be running, and fails it once it is', function () {
+    $item = truthItem($this, 'S1');
+    ReviewActions::approve($this->owner, $item);
+    $post = truthPost($item);
+    $this->travelTo($post->scheduled_at->addMinutes(30));
+
+    // Scheduler stalled (no heartbeat in the last 2 minutes): the post stays for the scheduler to send late.
+    expect(PublishTruth::sweepMissed())->toBe([])->and($post->fresh()->status)->toBe(PostStatus::Scheduled);
+
+    PublishTruth::markSchedulerAlive();
+    $this->travelTo(now()->addMinutes(3));
+    expect(PublishTruth::sweepMissed())->toBe([]);
+
+    PublishTruth::markSchedulerAlive();
+    expect(PublishTruth::sweepMissed())->toBe([$post->id])->and($post->fresh()->status)->toBe(PostStatus::Failed);
+});
+
+it('never fails a post the scheduler claimed first', function () {
+    $item = truthItem($this, 'S2');
+    ReviewActions::approve($this->owner, $item);
+    $post = truthPost($item);
+    $this->travelTo($post->scheduled_at->addMinutes(30));
+    PublishTruth::markSchedulerAlive();
+    // The scheduler claims it between the sweep's read and its claim: simulated by claiming before the sweep's update.
+    Post::query()->whereKey($post->id)->update(['status' => PostStatus::Publishing->value]);
+
+    expect(PublishTruth::sweepMissed())->toBe([])->and($post->fresh()->status)->toBe(PostStatus::Publishing);
+});
+
+it('reads a time with no offset in the item\'s zone, refuses more than a year out, a taken slot and a time after the event, and logs one event', function () {
+    $item = truthItem($this, 'R3');
+    ReviewActions::approve($this->owner, $item);
+    $post = truthPost($item);
+    $item->refresh()->forceFill(['timezone' => 'America/New_York'])->save();
+
+    expect(fn () => ReviewActions::reschedule($this->owner, $item, now()->addYears(2)->toIso8601String()))->toThrow(ValidationException::class, 'next year');
+
+    $before = $item->events()->count();
+    $result = ReviewActions::reschedule($this->owner, $item->refresh(), '2026-11-20T09:15');
+    expect($result['scheduled_at'])->toBe(CarbonImmutable::parse('2026-11-20 09:15', 'America/New_York')->utc()->toIso8601String())
+        ->and($post->refresh()->scheduled_at->equalTo(CarbonImmutable::parse('2026-11-20 14:15', 'UTC')))->toBeTrue()
+        ->and($item->events()->count() - $before)->toBe(1);
+
+    // Another post on the same channel holds 10:00 on the 23rd.
+    $other = truthItem($this, 'R4', 'adi', '2026-11-23');
+    ReviewActions::approve($this->owner, $other);
+    $taken = truthPost($other)->scheduled_at->toIso8601String();
+    expect(fn () => ReviewActions::reschedule($this->owner, $item->refresh(), $taken))->toThrow(ValidationException::class, 'already goes out');
+
+    $item->refresh()->forceFill(['cta_date' => '2026-11-25'])->save();
+    expect(fn () => ReviewActions::reschedule($this->owner, $item->refresh(), '2026-11-26T09:00'))->toThrow(ValidationException::class, 'after the event');
+});
+
+it('refuses to reject a failed item until it is unapproved, so its post is never left retryable under a rejected item', function () {
+    $item = truthItem($this, 'J1');
+    ReviewActions::approve($this->owner, $item);
+    $post = truthPost($item);
+    $post->forceFill(['status' => PostStatus::PendingApproval])->saveQuietly();
+    $this->travelTo($post->scheduled_at->addMinutes(20));
+    PublishTruth::sweepMissed();
+    expect($item->refresh()->review_status)->toBe(ReviewStatus::Failed);
+
+    expect(fn () => ReviewActions::reject($this->owner, $item))->toThrow(ValidationException::class, 'Unapprove it first');
+
+    ReviewActions::unapprove($this->owner, $item->refresh());
+    ReviewActions::reject($this->owner, $item->refresh());
+    expect($item->refresh()->review_status)->toBe(ReviewStatus::Rejected)->and($post->refresh()->status)->toBe(PostStatus::Draft);
+});
+
+it('runs release with the missed sweep every five minutes', function () {
+    $event = collect(app(Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, 'tantra:review-truth'));
+    expect((string) $event->command)->toContain('--release')->toContain('--missed');
 });

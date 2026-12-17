@@ -74,6 +74,12 @@ class RunBoostAction implements ShouldQueue
             }
         }
 
+        // 17 Dec 2026 (before the timing and cap checks and the post lookup, which all read the account): the action was planned with the teammate's account id then; if their profile moved to a live
+        // session since (TeamChannels::repairMembers), act from the live one, never the dead id.
+        if ($profile !== null && filled($profile->unipile_account_id) && $profile->unipile_account_id !== $action->unipile_account_id) {
+            $action->forceFill(['unipile_account_id' => $profile->unipile_account_id])->save();
+        }
+
         if ($action->kind === 'reply') {
             $parent = $action->parent;
             if ($parent === null || in_array($parent->status, ['skipped', 'failed'], true)) {
@@ -124,12 +130,6 @@ class RunBoostAction implements ShouldQueue
             $parentRef = $action->parent?->unipile_ref;
         }
 
-        // 17 Dec 2026: the action was planned with the teammate's account id then; if their profile moved to a live
-        // session since (TeamChannels::repairMembers), act from the live one, never the dead id.
-        if ($profile !== null && filled($profile->unipile_account_id) && $profile->unipile_account_id !== $action->unipile_account_id) {
-            $action->forceFill(['unipile_account_id' => $profile->unipile_account_id])->save();
-        }
-
         try {
             $ref = match ($action->kind) {
                 'save' => $this->save($unipile, $action, $postRef),
@@ -146,7 +146,7 @@ class RunBoostAction implements ShouldQueue
 
                 return;
             }
-            if ($e->response->status() === 404 && str_contains(strtolower($e->getMessage()), 'account')) {
+            if ($e->response->status() === 404 && preg_match('/account with given id|account (?:was )?not found|no such account/i', $e->getMessage()) === 1) {
                 $who = $profile?->user?->name ?: 'This teammate';
                 $this->settle($action, 'skipped', "{$who}'s LinkedIn connection is gone, so this was not posted. Reconnect their LinkedIn under Sending accounts.");
 
