@@ -259,9 +259,21 @@ final class ImportBatch
             default => [],
         };
 
-        return $platforms === []
-            ? null
-            : SocialAccount::query()->where('workspace_id', $workspace->id)->whereIn('platform', $platforms)->orderBy('created_at')->first();
+        if ($platforms === []) {
+            return null;
+        }
+        $first = SocialAccount::query()->where('workspace_id', $workspace->id)->whereIn('platform', $platforms)
+            ->get()->reject(fn (SocialAccount $c): bool => data_get($c->meta, 'standby') === true)->sortBy('created_at')->first();
+
+        return self::current($first);
+    }
+
+    /** Part D2: a LinkedIn channel that moved to the person's Sending account posts through its replacement. */
+    public static function current(?SocialAccount $channel): ?SocialAccount
+    {
+        $next = $channel === null ? null : data_get($channel->meta, 'replaced_by');
+
+        return $next === null ? $channel : (SocialAccount::query()->where('workspace_id', $channel->workspace_id)->find($next) ?? $channel);
     }
 
     /**
@@ -273,7 +285,7 @@ final class ImportBatch
     public static function channelForPost(Workspace $workspace, array $post): ?SocialAccount
     {
         if (filled($post['social_account_id'] ?? null)) {
-            return SocialAccount::query()->where('workspace_id', $workspace->id)->find((string) $post['social_account_id']);
+            return self::current(SocialAccount::query()->where('workspace_id', $workspace->id)->find((string) $post['social_account_id']));
         }
 
         return self::channelFor($workspace, (string) ($post['platform'] ?? ''));
