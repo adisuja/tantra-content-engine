@@ -21,6 +21,46 @@ use Carbon\CarbonImmutable;
  */
 final class WeeklyCadence
 {
+    /** An item first published longer ago than this when it reaches Published late is never repurposed by the cadence. */
+    public const int STALE_AFTER_DAYS = 14;
+
+    /**
+     * 17 Dec 2026 (critic on PR 75): an item can reach Published long after its post went out (PublishTruth syncs a
+     * post the engine published while the item still said Scheduled, and the 17 Dec backfill did this for 11 items).
+     * Without a baseline, the next Monday run would queue every step already overdue at once. Records each step that
+     * is already due at the moment the item becomes Published as skipped (via "baseline"), and every remaining step when
+     * the post went out more than STALE_AFTER_DAYS ago, so the cadence only moves posts forward from now on. A step
+     * already done is left as it is. A post published just now has nothing overdue, so live posts are unaffected.
+     *
+     * @return list<string> the networks recorded as skipped
+     */
+    public static function baseline(ReviewItem $item, ?CarbonImmutable $now = null): array
+    {
+        $now ??= CarbonImmutable::now();
+        $published = $item->posts()->pluck('published_at')->filter()->min();
+        if ($published === null) {
+            return [];
+        }
+        $published = CarbonImmutable::parse($published);
+        $cadence = Cadence::for((string) $item->account_id, $item->workspace_id);
+        $own = Reposts::NETWORK_OF[$item->platform] ?? $item->platform;
+        $done = RepurposeProgress::query()->where('source_review_item_id', $item->id)->pluck('network')->all();
+        $stale = $published->addDays(self::STALE_AFTER_DAYS)->lt($now);
+
+        $skipped = collect($cadence->sequence)
+            ->filter(fn (array $s): bool => ($s['week'] ?? 0) > 0 && ($s['network'] ?? null) !== $own && ! in_array($s['network'] ?? null, $done, true)
+                && ($stale || $published->addWeeks((int) $s['week'])->lte($now)))
+            ->pluck('network')->unique()->values()->all();
+        foreach ($skipped as $network) {
+            RepurposeProgress::query()->firstOrCreate(
+                ['source_review_item_id' => $item->id, 'network' => $network],
+                ['account_id' => $item->account_id, 'status' => 'skipped', 'via' => 'baseline'],
+            );
+        }
+
+        return $skipped;
+    }
+
     /** @return array{jobs: int, targets: int} */
     public static function run(?CarbonImmutable $now = null): array
     {

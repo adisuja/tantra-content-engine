@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tantra\Console;
 
 use App\Enums\Post\Status as PostStatus;
+use App\Tantra\Repurpose\WeeklyCadence;
 use App\Tantra\Review\Actions\ReviewActions;
 use App\Tantra\Review\Enums\ReviewStatus;
 use App\Tantra\Review\Models\ReviewItem;
@@ -16,18 +17,20 @@ use Illuminate\Console\Command;
  * --missed   fail posts of approved items still waiting past their time (scheduled every five minutes)
  * --sync     move review_status to Published or Failed from the posts (idempotent backfill)
  * --release  release approved items' FUTURE posts stuck in pending_approval (past-due ones are left for --missed)
- * With none, runs all three. --dry-run lists without changing anything.
+ * --cadence-baseline  for items PublishTruth moved to Published, record weekly repurpose steps already overdue (or all
+ *            steps of a post older than 14 days) as skipped, so the Monday cadence never fires a backlog (run once after deploy)
+ * With none, runs --release, --missed and --sync. --dry-run lists without changing anything.
  */
 class ReviewPublishTruthCommand extends Command
 {
-    protected $signature = 'tantra:review-truth {--missed} {--sync} {--release} {--dry-run}';
+    protected $signature = 'tantra:review-truth {--missed} {--sync} {--release} {--cadence-baseline} {--dry-run}';
 
     protected $description = 'Release stuck approved posts, mark missed ones failed, and sync Review states with what was published';
 
     public function handle(): int
     {
         $dry = (bool) $this->option('dry-run');
-        $all = ! $this->option('missed') && ! $this->option('sync') && ! $this->option('release');
+        $all = ! $this->option('missed') && ! $this->option('sync') && ! $this->option('release') && ! $this->option('cadence-baseline');
 
         if ($all || $this->option('release')) {
             $released = 0;
@@ -69,6 +72,27 @@ class ReviewPublishTruthCommand extends Command
                 }
             });
             $this->components->info("sync: {$changed}");
+        }
+
+        if ($this->option('cadence-baseline')) {
+            $count = 0;
+            ReviewItem::query()->where('review_status', ReviewStatus::Published->value)->each(function (ReviewItem $item) use ($dry, &$count): void {
+                $byTruth = $item->events()->get()->contains(fn ($e): bool => data_get($e->value, 'publish_state') === ReviewStatus::Published->value);
+                if (! $byTruth) {
+                    return;
+                }
+                if ($dry) {
+                    $this->line("would baseline {$item->id}");
+
+                    return;
+                }
+                $skipped = WeeklyCadence::baseline($item);
+                if ($skipped !== []) {
+                    $count++;
+                    $this->line("baseline {$item->id}: skipped ".implode(', ', $skipped));
+                }
+            });
+            $this->components->info("cadence baseline: {$count}");
         }
 
         return self::SUCCESS;

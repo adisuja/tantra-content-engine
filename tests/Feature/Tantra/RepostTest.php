@@ -10,6 +10,7 @@ use App\Tantra\Agent\AgentJob;
 use App\Tantra\Agent\AgentJobs;
 use App\Tantra\Agent\AgentRunner;
 use App\Tantra\Ideas\IdeaMeta;
+use App\Tantra\Repurpose\Reposts;
 use App\Tantra\Repurpose\RepurposePreset;
 use App\Tantra\Repurpose\RepurposeProgress;
 use App\Tantra\Repurpose\RepurposeRule;
@@ -18,6 +19,7 @@ use App\Tantra\Review\Actions\ImportBatch;
 use App\Tantra\Review\Enums\ReviewStatus;
 use App\Tantra\Review\Models\ReviewItem;
 use App\Tantra\Review\Models\WorkspaceSettings;
+use App\Tantra\Review\PublishTruth;
 
 beforeEach(function () {
     $result = createApiTestToken();
@@ -64,7 +66,7 @@ it('queues one job with the post, the presets and the Account\'s own rules', fun
 });
 
 it('turns the result into ideas, and sends the connected ones to review, once', function () {
-    $job = App\Tantra\Repurpose\Reposts::start($this->adi, $this->item, [['channel_id' => $this->x->id], ['network' => 'facebook']]);
+    $job = Reposts::start($this->adi, $this->item, [['channel_id' => $this->x->id], ['network' => 'facebook']]);
     [$runner] = AgentRunner::issue('Laptop', 'local');
     $claimed = AgentJobs::claim($runner, jobId: $job->id);
 
@@ -89,4 +91,23 @@ it('moves each published post to its next network once its week has come, and on
         ->and($job->input['cadence_week'])->toBe(1);
 
     expect(WeeklyCadence::run())->toBe(['jobs' => 0, 'targets' => 0]);
+});
+
+it('never fires a backlog for an item that reaches Published late (PublishTruth sync), but keeps the cadence for live posts', function () {
+    // The item said Scheduled while its post went out 8 days ago; the sync moves it to Published.
+    $this->item->forceFill(['review_status' => ReviewStatus::Scheduled])->save();
+    expect(PublishTruth::sync($this->item->fresh()))->toBeTrue();
+
+    expect(RepurposeProgress::query()->where('source_review_item_id', $this->item->id)->where('via', 'baseline')->pluck('network')->all())->toContain('facebook')
+        ->and(WeeklyCadence::run())->toBe(['jobs' => 0, 'targets' => 0]);
+});
+
+it('skips nothing for a post that has just gone out, and every step for a post older than 14 days', function () {
+    Post::query()->where('post_group_id', $this->item->post_group_id)->update(['published_at' => now()]);
+    expect(WeeklyCadence::baseline($this->item->fresh()))->toBe([]);
+
+    Post::query()->where('post_group_id', $this->item->post_group_id)->update(['published_at' => now()->subDays(20)]);
+    $skipped = WeeklyCadence::baseline($this->item->fresh());
+    expect($skipped)->not->toBe([])
+        ->and(RepurposeProgress::query()->where('source_review_item_id', $this->item->id)->count())->toBe(count($skipped));
 });

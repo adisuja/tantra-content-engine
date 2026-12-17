@@ -156,11 +156,14 @@ final class TeamChannels
 
     /**
      * 17 Dec 2026: a teammate whose stored Unipile account is gone from a complete list (Nelbin's team comments hit
-     * "Account with given id ... not found") moves to their one live, connected Unipile LinkedIn with the same name.
-     * A working id is never changed; a name on more than one account, or an account another teammate holds, is left.
+     * "Account with given id ... not found") moves to their one live, connected Unipile LinkedIn. The match is by
+     * identity, never by name: the account's LinkedIn member id (Unipile `user_id`) must equal the member id the
+     * profile already holds from an earlier LinkedIn sync. A working id is never changed, a profile with no stored
+     * member id is left alone, and an account another teammate holds (or just took in this run) is never shared.
+     * Consent and confirmation stay, because the identity is proven.
      *
      * @param  Collection<int, array<string, mixed>>  $accounts  the complete list
-     * @param  Collection<string, int>  $nameCounts
+     * @param  Collection<string, int>  $nameCounts  kept for the call shape; names are not used to match
      * @return list<string>
      */
     public static function repairMembers(Collection $accounts, Collection $nameCounts): array
@@ -170,23 +173,34 @@ final class TeamChannels
         $repaired = [];
 
         MemberProfile::query()->whereNotNull('unipile_account_id')->whereNotIn('unipile_account_id', $live)->with('user')->get()
-            ->each(function (MemberProfile $profile) use ($accounts, $nameCounts, $held, &$repaired): void {
-                $names = collect([$profile->user?->name, $profile->unipile_name, $profile->linkedin_name])->map(fn ($n): string => self::norm((string) $n))->filter()->unique();
-                $match = $accounts->filter(fn (array $a): bool => $names->contains(self::norm($a['name'] ?? ''))
-                    && $nameCounts->get(self::norm($a['name'] ?? ''), 0) === 1
+            ->each(function (MemberProfile $profile) use ($accounts, &$held, &$repaired): void {
+                $memberId = trim((string) $profile->linkedin_member_id);
+                if ($memberId === '') {
+                    return;
+                }
+                $match = $accounts->filter(fn (array $a): bool => self::memberIdOf($a) === $memberId
                     && UnipileClient::statusOf($a) === 'connected'
-                    && ! in_array($a['id'], $held, true));
+                    && ! in_array($a['id'] ?? null, $held, true));
                 if ($match->count() !== 1) {
                     return;
                 }
                 $old = $profile->unipile_account_id;
                 $new = (string) $match->first()['id'];
                 $profile->forceFill(['unipile_account_id' => $new, 'unipile_match_method' => 'repaired_live_session'])->save();
-                Log::info('tantra: teammate moved to their live Unipile account', ['user' => $profile->user_id, 'from' => $old, 'to' => $new]);
+                $held[] = $new;
+                Log::info('tantra: teammate moved to their live Unipile account', ['user' => $profile->user_id, 'from' => $old, 'to' => $new, 'member_id' => $memberId]);
                 $repaired[] = "{$profile->user?->name}: {$old} -> {$new}";
             });
 
         return $repaired;
+    }
+
+    /** The LinkedIn member id of a Unipile account (v2 `user_id`; v1 `connection_params.im.id`), or null. */
+    public static function memberIdOf(array $account): ?string
+    {
+        $id = $account['user_id'] ?? data_get($account, 'connection_params.im.id');
+
+        return is_string($id) && trim($id) !== '' ? trim($id) : null;
     }
 
     /** The Engine user matched to this Unipile account on the Team page, and their own workspace. */

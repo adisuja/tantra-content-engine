@@ -10,6 +10,7 @@ use App\Jobs\PublishToSocialPlatform;
 use App\Models\Post;
 use App\Support\Social\LimitRetryPolicy;
 use App\Tantra\Billing\PublishingGate;
+use App\Tantra\Review\PublishTruth;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -21,6 +22,9 @@ class ProcessScheduledPosts extends Command
 
     public function handle(): void
     {
+        // tantra: the missed-slot sweep only fails a late scheduled post while this run is known to be alive.
+        PublishTruth::markSchedulerAlive();
+
         Post::query()
             ->due()
             ->each(function (Post $post) {

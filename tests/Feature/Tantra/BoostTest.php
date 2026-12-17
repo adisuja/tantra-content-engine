@@ -265,6 +265,21 @@ it('skips with a readable reason when the teammate\'s Unipile account is gone (4
         ->and(MemberProfile::query()->find($this->adi->id)->boost_paused_until)->toBeNull();
 });
 
+it('does not call a 404 about a missing post a gone account', function () {
+    Http::fake([
+        'unipile.test/v2/acc_adi/posts/*/comments' => Http::response(['detail' => 'Post not found for this account'], 404),
+        'unipile.test/v2/*/posts/*' => Http::response(['id' => 'soc_1']),
+    ]);
+
+    $run = BoostRun::query()->create(['post_id' => $this->post->id, 'review_item_id' => $this->item->id, 'status' => 'running']);
+    (new BoostPlanner(fn (int $min, int $max): int => $min))->plan($run, CarbonImmutable::now());
+    $comment = BoostAction::query()->where('kind', 'comment')->where('profile_key', 'adi')->sole();
+
+    runBoostActionWhenDue($comment);
+
+    expect((string) $comment->refresh()->error)->not->toContain('LinkedIn connection is gone');
+});
+
 it('acts from the teammate\'s current Unipile id when their profile moved after the run was planned', function () {
     Http::fake([
         'unipile.test/v2/acc_adi_live/posts/*/comments' => Http::response(['id' => 'cm_live']),
