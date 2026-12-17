@@ -141,3 +141,13 @@ it('lets a post the Engine refuses be tried again with the same key', function (
     crmPub($this, 'publish', crmPubBody($this, ['client_key' => 'dialog-9', 'content' => 'Short now.']))->assertCreated();
     expect(Post::query()->count())->toBe(2);
 });
+
+it('says why a channel is not connected, so the CRM shows Reconnect (17 Dec 2026)', function () {
+    $this->x->forceFill(['status' => Status::TokenExpired])->save();
+    $rows = collect(crmPub($this, 'publish/channels', ['workspace' => 'ws_team'])->assertOk()->json('data'));
+
+    expect($rows->firstWhere('name', 'Adi Murali')['reason'])->toBeNull()
+        ->and($rows->firstWhere('name', 'Old Bluesky')['reason'])->toBe('Reconnect needed: this account is no longer connected.')
+        ->and($rows->firstWhere('name', 'Tantra on X')['reason'])->toStartWith('Reconnect needed: the sign in to')
+        ->and($rows->pluck('reason')->filter()->implode(' '))->not->toContain('—')->not->toContain('–');
+});

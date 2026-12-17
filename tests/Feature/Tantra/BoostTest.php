@@ -247,3 +247,37 @@ it('reads the activity behind a Unipile post id or a share URL', function () {
         ->and(UnipileClient::activityUrn('soc_1', 'https://www.linkedin.com/posts/x_we-reached-activity-7533194797499514881-I6l_'))->toBe('urn:li:activity:7533194797499514881')
         ->and(UnipileClient::activityUrn('soc_1', 'urn:li:share:1'))->toBeNull();
 });
+
+it('skips with a readable reason when the teammate\'s Unipile account is gone (404)', function () {
+    Http::fake([
+        'unipile.test/v2/acc_adi/posts/*/comments' => Http::response(['detail' => 'Account with given id acc_adi not found'], 404),
+        'unipile.test/v2/*/posts/*' => Http::response(['id' => 'soc_1']),
+    ]);
+
+    $run = BoostRun::query()->create(['post_id' => $this->post->id, 'review_item_id' => $this->item->id, 'status' => 'running']);
+    (new BoostPlanner(fn (int $min, int $max): int => $min))->plan($run, CarbonImmutable::now());
+    $comment = BoostAction::query()->where('kind', 'comment')->where('profile_key', 'adi')->sole();
+
+    runBoostActionWhenDue($comment);
+
+    expect($comment->refresh()->status)->toBe('skipped')
+        ->and($comment->error)->toContain('LinkedIn connection is gone')
+        ->and(MemberProfile::query()->find($this->adi->id)->boost_paused_until)->toBeNull();
+});
+
+it('acts from the teammate\'s current Unipile id when their profile moved after the run was planned', function () {
+    Http::fake([
+        'unipile.test/v2/acc_adi_live/posts/*/comments' => Http::response(['id' => 'cm_live']),
+        'unipile.test/v2/*/posts/*' => Http::response(['id' => 'soc_1']),
+    ]);
+
+    $run = BoostRun::query()->create(['post_id' => $this->post->id, 'review_item_id' => $this->item->id, 'status' => 'running']);
+    (new BoostPlanner(fn (int $min, int $max): int => $min))->plan($run, CarbonImmutable::now());
+    $comment = BoostAction::query()->where('kind', 'comment')->where('profile_key', 'adi')->sole();
+    MemberProfile::query()->whereKey($this->adi->id)->update(['unipile_account_id' => 'acc_adi_live']);
+
+    runBoostActionWhenDue($comment);
+
+    expect($comment->refresh()->status)->toBe('posted')
+        ->and($comment->unipile_account_id)->toBe('acc_adi_live');
+});

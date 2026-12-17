@@ -166,11 +166,17 @@ class UnipilePublisher
     /** @return array<string, mixed> */
     private function payload(Post $post): array
     {
-        $attachments = $post->mediaItems->map(fn (MediaItem $item): array => [
-            'content' => base64_encode($this->bytes($item)),
-            'content_type' => (string) ($item->mime_type ?: 'application/octet-stream'),
-            'filename' => (string) ($item->original_filename ?: basename($item->path) ?: 'file'),
-        ])->values()->all();
+        // Raw bytes: UnipileClient::createPost encodes them as JSON base64, or as multipart when they are large.
+        $attachments = $post->mediaItems->map(function (MediaItem $item): array {
+            $bytes = $this->bytes($item);
+
+            return [
+                'bytes' => $bytes,
+                'size' => strlen($bytes),
+                'content_type' => (string) ($item->mime_type ?: 'application/octet-stream'),
+                'filename' => (string) ($item->original_filename ?: basename($item->path) ?: 'file'),
+            ];
+        })->values()->all();
 
         $text = (string) app(ContentSanitizer::class)->forPost($post);
         $document = $post->mediaItems->first(fn (MediaItem $item): bool => $item->isDocument());

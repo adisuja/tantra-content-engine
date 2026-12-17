@@ -196,6 +196,7 @@ Route::middleware(['api', 'tantra.gateway', 'throttle:api'])
         Route::post('/tantra/review/{item}/request-changes', [GatewayReviewController::class, 'requestChanges'])->whereUuid('item')->name('tantra.review.request-changes');
         Route::post('/tantra/review/{item}/sign-off', [GatewayReviewController::class, 'signOff'])->whereUuid('item')->name('tantra.review.sign-off');
         Route::post('/tantra/review/{item}/unapprove', [GatewayReviewController::class, 'unapprove'])->whereUuid('item')->name('tantra.review.unapprove');
+        Route::post('/tantra/review/{item}/reschedule', [GatewayReviewController::class, 'reschedule'])->whereUuid('item')->name('tantra.review.reschedule');
 
         Route::get('/tantra/tasks', [GatewayTasksController::class, 'index'])->name('tantra.tasks.index');
         Route::post('/tantra/tasks/{task}/posted', [GatewayTasksController::class, 'posted'])->whereUuid('task')->name('tantra.tasks.posted');

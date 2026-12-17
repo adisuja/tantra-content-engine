@@ -8,6 +8,7 @@ use App\Exceptions\PlatformUnavailableException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -227,13 +228,40 @@ class UnipileClient
      *
      * @throws ConnectionException
      */
+    /** Media above this many raw bytes goes as multipart (base64 adds a third; Unipile caps JSON bodies). */
+    public const int JSON_MEDIA_MAX_BYTES = 3_000_000;
+
     public function createPost(string $accountId, array $payload): Response
     {
         if (! self::configured()) {
             throw new RuntimeException('LinkedIn publishing is not set up on the server.');
         }
 
-        return $this->request()->timeout(180)->post(rtrim((string) config('tantra.unipile.dsn'), '/')."/{$accountId}/posts", $payload);
+        $url = rtrim((string) config('tantra.unipile.dsn'), '/')."/{$accountId}/posts";
+        $attachments = (array) ($payload['attachments'] ?? []);
+        $raw = array_sum(array_map(fn (array $a): int => (int) ($a['size'] ?? strlen((string) ($a['bytes'] ?? ''))), $attachments));
+
+        // 17 Dec 2026: an 8 page carousel as base64 JSON is over Unipile's body limit ("Use multipart body to send
+        // larger files"). Large media goes as multipart/form-data; everything else keeps the JSON body that works today.
+        if ($raw > self::JSON_MEDIA_MAX_BYTES) {
+            $request = Http::withHeaders(['X-API-KEY' => (string) config('tantra.unipile.key')])->acceptJson()->timeout(240)->asMultipart();
+            foreach ($attachments as $a) {
+                $request = $request->attach('attachments', (string) $a['bytes'], (string) $a['filename'], ['Content-Type' => (string) $a['content_type']]);
+            }
+            $fields = array_filter(Arr::except($payload, ['attachments']), fn ($v): bool => $v !== null && $v !== '');
+
+            return $request->post($url, array_map(fn ($v): string => (string) $v, $fields));
+        }
+
+        if ($attachments !== []) {
+            $payload['attachments'] = array_map(fn (array $a): array => [
+                'content' => base64_encode((string) $a['bytes']),
+                'content_type' => (string) $a['content_type'],
+                'filename' => (string) $a['filename'],
+            ], $attachments);
+        }
+
+        return $this->request()->timeout(180)->post($url, $payload);
     }
 
     /**

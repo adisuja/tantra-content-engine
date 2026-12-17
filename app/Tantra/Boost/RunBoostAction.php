@@ -124,6 +124,12 @@ class RunBoostAction implements ShouldQueue
             $parentRef = $action->parent?->unipile_ref;
         }
 
+        // 17 Dec 2026: the action was planned with the teammate's account id then; if their profile moved to a live
+        // session since (TeamChannels::repairMembers), act from the live one, never the dead id.
+        if ($profile !== null && filled($profile->unipile_account_id) && $profile->unipile_account_id !== $action->unipile_account_id) {
+            $action->forceFill(['unipile_account_id' => $profile->unipile_account_id])->save();
+        }
+
         try {
             $ref = match ($action->kind) {
                 'save' => $this->save($unipile, $action, $postRef),
@@ -137,6 +143,12 @@ class RunBoostAction implements ShouldQueue
             if ($e->isRestriction()) {
                 $profile->forceFill(['boost_paused_until' => now()->addHours(72)])->save();
                 $this->settle($action, 'failed', 'LinkedIn restricted the account; boosts from it are paused for 72 hours');
+
+                return;
+            }
+            if ($e->response->status() === 404 && str_contains(strtolower($e->getMessage()), 'account')) {
+                $who = $profile?->user?->name ?: 'This teammate';
+                $this->settle($action, 'skipped', "{$who}'s LinkedIn connection is gone, so this was not posted. Reconnect their LinkedIn under Sending accounts.");
 
                 return;
             }

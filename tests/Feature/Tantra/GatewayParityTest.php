@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Actions\Media\ResolveWorkspaceMedia;
 use App\Enums\SocialAccount\Platform;
 use App\Models\Media;
+use App\Models\Post;
 use App\Models\PostTemplate;
 use App\Models\RssFeed;
 use App\Models\SocialAccount;
@@ -19,6 +20,7 @@ use App\Tantra\Review\Actions\ImportBatch;
 use App\Tantra\Review\Enums\ReviewStatus;
 use App\Tantra\Review\Models\ReviewItem;
 use App\Tantra\Review\Models\WorkspaceSettings;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -130,6 +132,25 @@ describe('review comments and sign off', function () {
         parityCall($this, 'POST', "{$this->base}/unapprove", scopes: 'content:read,content:write')->assertForbidden();
         parityCall($this, 'POST', "{$this->base}/unapprove")->assertOk()->assertJsonPath('data.status', 'in_review');
         expect($this->item->refresh()->review_status)->toBe(ReviewStatus::InReview);
+    });
+
+    it('reschedules an approved post over the gateway with the publish scope, and refuses the past (17 Dec 2026)', function () {
+        $weekdays = PostingSchedule::empty();
+        foreach ([0, 1, 2, 3, 4, 5, 6] as $day) {
+            $weekdays = $weekdays->withTime($day, '08:30');
+        }
+        $this->channel->update(['posting_schedule' => $weekdays, 'timezone' => 'UTC']);
+        parityCall($this, 'POST', "{$this->base}/sign-off", ['index' => 0])->assertOk();
+        parityCall($this, 'POST', "{$this->base}/approve")->assertOk();
+
+        $at = now()->addDays(3)->setTime(13, 30)->utc()->toIso8601String();
+        parityCall($this, 'POST', "{$this->base}/reschedule", ['scheduled_at' => $at], scopes: 'content:read,content:write')->assertForbidden();
+        parityCall($this, 'POST', "{$this->base}/reschedule", ['scheduled_at' => now()->subDay()->toIso8601String()])->assertStatus(422);
+        parityCall($this, 'POST', "{$this->base}/reschedule", ['scheduled_at' => $at])->assertOk()
+            ->assertJsonPath('data.status', 'scheduled')
+            ->assertJsonPath('data.publish_state', 'scheduled')
+            ->assertJsonPath('data.publish_error', null);
+        expect(Post::query()->where('post_group_id', $this->item->refresh()->post_group_id)->first()->scheduled_at->equalTo(CarbonImmutable::parse($at)))->toBeTrue();
     });
 
     it('answers 404 for a post that does not exist', function () {

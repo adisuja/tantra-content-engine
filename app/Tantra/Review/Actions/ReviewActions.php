@@ -7,6 +7,8 @@ namespace App\Tantra\Review\Actions;
 use App\Actions\Post\Queue\ListFreeQueueSlots;
 use App\Actions\Post\Queue\ReflowChannelQueue;
 use App\Actions\Post\UpdatePost;
+use App\Enums\Post\PublishStatus;
+use App\Enums\Post\ScheduleMode;
 use App\Enums\Post\Status as PostStatus;
 use App\Models\Post;
 use App\Models\SocialAccount;
@@ -95,11 +97,14 @@ final class ReviewActions
                 throw ValidationException::withMessages(['review' => $message]);
             }
 
+            // Approving in Review IS the approval: the write goes through as the system (no actor), so TryPost's own
+            // post approval (PostApproval::isRequired) never parks the posts in pending_approval where nothing
+            // releases them (17 Dec 2026: Adithya's approved posts sat unpublished).
             foreach ($posts as $post) {
                 UpdatePost::execute($item->workspace, $post, [
                     'status' => PostStatus::Scheduled->value,
                     'scheduled_at' => $at->toIso8601String(),
-                ], $user);
+                ], null);
             }
 
             $item->slot_fallback = $fallback;
@@ -118,20 +123,88 @@ final class ReviewActions
         });
     }
 
+    /** Release one post of an approved item that TryPost's own approval parked (system write, same time). */
+    public static function releasePost(ReviewItem $item, Post $post): void
+    {
+        if ($post->status !== PostStatus::PendingApproval || $post->scheduled_at === null) {
+            return;
+        }
+        $item->loadMissing('workspace');
+        UpdatePost::execute($item->workspace, $post, [
+            'status' => PostStatus::Scheduled->value,
+            'scheduled_at' => $post->scheduled_at->toIso8601String(),
+        ], null);
+        $item->record(EventKind::Comment, null, 'Released for publishing at its approved time.', ['post_id' => $post->id]);
+    }
+
+    /**
+     * tantra (17 Dec 2026): move an approved item's post that missed, failed or is waiting to a new time.
+     * Same text, same approval; the error is cleared and the duplicate guard still runs when it publishes.
+     *
+     * @return array{status: string, scheduled_at: string, message: string}
+     */
+    public static function reschedule(User $user, ReviewItem $item, string $scheduledAt): array
+    {
+        ReviewGate::assertReviewOwnerUnlessCrm($user, $item);
+        self::assertStatus($item, [ReviewStatus::Approved, ReviewStatus::Scheduled, ReviewStatus::Failed]);
+
+        try {
+            $at = CarbonImmutable::parse($scheduledAt)->utc();
+        } catch (\Throwable) {
+            throw ValidationException::withMessages(['scheduled_at' => 'Give the new time as a date and time.']);
+        }
+        if ($at->lte(now()->addMinutes(2))) {
+            throw ValidationException::withMessages(['scheduled_at' => 'Pick a time in the future.']);
+        }
+
+        $posts = $item->posts();
+        if ($posts->contains(fn (Post $p): bool => in_array($p->status, [PostStatus::Published, PostStatus::Publishing], true))) {
+            throw ValidationException::withMessages(['review' => 'It is already published, so it cannot be moved.']);
+        }
+        $movable = $posts->filter(fn (Post $p): bool => in_array($p->status, [PostStatus::Scheduled, PostStatus::PendingApproval, PostStatus::Failed], true));
+        if ($movable->isEmpty()) {
+            throw ValidationException::withMessages(['review' => 'There is no post to move.']);
+        }
+
+        DB::transaction(function () use ($movable, $at): void {
+            foreach ($movable as $post) {
+                $post->forceFill([
+                    'status' => PostStatus::Scheduled,
+                    'scheduled_at' => $at,
+                    'schedule_mode' => ScheduleMode::Custom,
+                    'publish_status' => PublishStatus::Pending,
+                    'error_message' => null,
+                    'error_context' => null,
+                    'retry_at' => null,
+                ])->save();
+            }
+        });
+
+        $item->slot_fallback = false;
+        $item->review_status = ReviewStatus::Scheduled;
+        $item->save();
+        $item->record(EventKind::Comment, $user, 'Moved to '.$at->setTimezone(self::zone($item, null))->format('D j M H:i').'.', ['scheduled_at' => $at->toIso8601String(), 'rescheduled' => true]);
+
+        return ['status' => ReviewStatus::Scheduled->value, 'scheduled_at' => $at->toIso8601String(), 'message' => 'Scheduled for '.$at->setTimezone(self::zone($item, null))->format('D j M H:i').'.'];
+    }
+
     public static function unapprove(User $user, ReviewItem $item): void
     {
         ReviewGate::assertReviewOwnerUnlessCrm($user, $item);
-        self::assertStatus($item, [ReviewStatus::Scheduled, ReviewStatus::Approved]);
+        self::assertStatus($item, [ReviewStatus::Scheduled, ReviewStatus::Approved, ReviewStatus::Failed]);
 
         foreach ($item->posts() as $post) {
-            if ($post->status === PostStatus::Scheduled && $post->scheduled_at?->lte(now()->addMinutes(self::UNAPPROVE_CUTOFF_MINUTES))) {
+            if ($post->status === PostStatus::Scheduled && $post->scheduled_at?->isFuture() && $post->scheduled_at->lte(now()->addMinutes(self::UNAPPROVE_CUTOFF_MINUTES))) {
                 throw ValidationException::withMessages(['review' => 'It goes out in under '.self::UNAPPROVE_CUTOFF_MINUTES.' minutes, too late to unapprove.']);
             }
         }
 
         foreach ($item->posts() as $post) {
-            if ($post->status === PostStatus::Scheduled) {
-                UpdatePost::execute($item->workspace, $post, ['status' => PostStatus::Draft->value, 'scheduled_at' => null], $user);
+            if ($post->status === PostStatus::Scheduled || $post->status === PostStatus::PendingApproval) {
+                UpdatePost::execute($item->workspace, $post, ['status' => PostStatus::Draft->value, 'scheduled_at' => null], null);
+            } elseif ($post->status === PostStatus::Failed) {
+                // tantra: a missed or failed post comes back as a draft to edit and approve again.
+                $post->forceFill(['status' => PostStatus::Draft, 'scheduled_at' => null, 'publish_status' => PublishStatus::Pending, 'error_message' => null, 'error_context' => null, 'retry_at' => null])->save();
             }
         }
 
