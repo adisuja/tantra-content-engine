@@ -62,6 +62,12 @@ class CrmPublishController extends Controller
             'network' => Reposts::NETWORK_OF[$c->platform->value] ?? $c->platform->value,
             'workspace' => $c->workspace?->name,
             'connected' => $c->status === AccountStatus::Connected,
+            // 17 Dec 2026: a channel that is not connected says why, so the CRM shows Reconnect instead of Connected.
+            'reason' => match ($c->status) {
+                AccountStatus::Connected => null,
+                AccountStatus::TokenExpired => 'Reconnect needed: the sign in to '.(Reposts::NETWORK_OF[$c->platform->value] ?? $c->platform->value).' expired.',
+                default => 'Reconnect needed: this account is no longer connected.',
+            },
             // Zernio connections PRD P1: which channels run through Zernio, for the billing and health lines.
             'via' => ZernioAccounts::managed($c) ? ZernioAccounts::VIA : null,
             'zernio_account_id' => ZernioAccounts::managed($c) ? ZernioAccounts::accountId($c) : null,

@@ -21,6 +21,7 @@ use App\Tantra\Review\Messages;
 use App\Tantra\Review\Models\Batch;
 use App\Tantra\Review\Models\ReviewEvent;
 use App\Tantra\Review\Models\ReviewItem;
+use App\Tantra\Review\PublishTruth;
 use App\Tantra\Review\ReviewGate;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -59,7 +60,7 @@ class ReviewPageController extends Controller
         if ($focus !== null) {
             $batch = $focus->batch;
             $tab = match ($focus->review_status) {
-                ReviewStatus::Approved, ReviewStatus::Scheduled => 'scheduled',
+                ReviewStatus::Approved, ReviewStatus::Scheduled, ReviewStatus::Failed => 'scheduled',
                 ReviewStatus::Published => 'published',
                 default => ReviewGate::isReviewOwner($user, $focus) ? 'review' : 'others',
             };
@@ -68,7 +69,7 @@ class ReviewPageController extends Controller
         $statuses = [
             'review' => [ReviewStatus::InReview->value, ReviewStatus::ChangesRequested->value],
             'others' => [ReviewStatus::InReview->value, ReviewStatus::ChangesRequested->value],
-            'scheduled' => [ReviewStatus::Approved->value, ReviewStatus::Scheduled->value],
+            'scheduled' => [ReviewStatus::Approved->value, ReviewStatus::Scheduled->value, ReviewStatus::Failed->value],
             'published' => [ReviewStatus::Published->value],
         ];
         $base = fn () => ReviewItem::query()->where('account_id', $user->account_id)->where('review_status', '!=', ReviewStatus::Superseded->value);
@@ -229,6 +230,7 @@ class ReviewPageController extends Controller
             'planned' => ['date' => $i->planned_date?->toDateString(), 'time' => $i->planned_time, 'tz' => $i->timezone],
             'scheduled_at' => $scheduled?->toIso8601String(),
             'post_url' => $posts->pluck('platform_url')->filter()->first(),
+            ...PublishTruth::state($posts),
             'post_id' => $posts->first()?->id,
             'slot_fallback' => $i->slot_fallback,
             'format' => $i->format,

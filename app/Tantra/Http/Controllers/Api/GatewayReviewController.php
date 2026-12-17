@@ -23,6 +23,7 @@ use Illuminate\Http\Request;
  *   POST /api/gateway/tantra/review/{item}/request-changes {note}: send it back with a note            (content:write)
  *   POST /api/gateway/tantra/review/{item}/sign-off        {index}: sign off one number                (content:publish)
  *   POST /api/gateway/tantra/review/{item}/unapprove       take an approval back to review             (content:publish)
+ *   POST /api/gateway/tantra/review/{item}/reschedule      {scheduled_at}: move a missed, failed or scheduled post (content:publish)
  *
  * Every write answers like the review list: {message, data: <the post card>}.
  */
@@ -84,5 +85,13 @@ class GatewayReviewController extends Controller
         ReviewActions::unapprove($request->user(), $row);
 
         return $this->ok($request, $row, 'Back in review.');
+    }
+
+    public function reschedule(Request $request, string $item): JsonResponse
+    {
+        $row = $this->item($request, $item);
+        $result = ReviewActions::reschedule($request->user(), $row, (string) $request->validate(['scheduled_at' => ['required', 'string', 'max:64']])['scheduled_at']);
+
+        return $this->ok($request, $row->fresh(), $result['message']);
     }
 }

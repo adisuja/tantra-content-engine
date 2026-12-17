@@ -13,6 +13,7 @@ use App\Tantra\LinkedIn\Identity;
 use App\Tantra\Review\Enums\EventKind;
 use App\Tantra\Review\Enums\ReviewStatus;
 use App\Tantra\Review\Models\ReviewItem;
+use App\Tantra\Review\PublishTruth;
 use App\Tantra\Review\ReviewGate;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -114,6 +115,7 @@ final class ReviewFeed
             'planned' => ['date' => $i->planned_date?->toDateString(), 'time' => $i->planned_time, 'tz' => $i->timezone],
             'scheduled_at' => $posts->pluck('scheduled_at')->filter()->sort()->first()?->toIso8601String(),
             'post_url' => $posts->pluck('platform_url')->filter()->first(),
+            ...PublishTruth::state($posts),
             'updated_at' => $i->updated_at?->toIso8601String(),
             'approver' => ReviewGate::reviewOwnerName($i, $approvers),
             'waiting_on_other' => $open && ! $owner,

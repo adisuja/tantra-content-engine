@@ -48,6 +48,7 @@ use App\Tantra\Console\ReconnectRemindersCommand;
 use App\Tantra\Console\RemakeLinksCommand;
 use App\Tantra\Console\ReportAiUsageCommand;
 use App\Tantra\Console\RepurposeCadenceCommand;
+use App\Tantra\Console\ReviewPublishTruthCommand;
 use App\Tantra\Console\RoadmapKeyCommand;
 use App\Tantra\Console\RoutesJsonCommand;
 use App\Tantra\Console\SyncChannelsCommand;
@@ -63,6 +64,7 @@ use App\Tantra\Http\Middleware\EngineUiOff;
 use App\Tantra\Http\Middleware\EnsureCrmKey;
 use App\Tantra\Http\Middleware\EnsureOwnerToken;
 use App\Tantra\Http\Middleware\EnsureRunnerToken;
+use App\Tantra\Http\Middleware\EnsureSignedImport;
 use App\Tantra\Http\Middleware\EnsureTantraAdmin;
 use App\Tantra\Http\Middleware\FrameAncestors;
 use App\Tantra\Http\Middleware\LandOnReview;
@@ -80,6 +82,7 @@ use App\Tantra\Review\Models\Batch;
 use App\Tantra\Review\Models\ReviewItem;
 use App\Tantra\Review\Models\WorkspaceSettings;
 use App\Tantra\Review\OwnerApproval;
+use App\Tantra\Review\PublishTruth;
 use App\Tantra\Review\ReviewChips;
 use App\Tantra\Review\ReviewGate;
 use App\Tantra\Roadmap\Roadmap;
@@ -149,7 +152,7 @@ class TantraServiceProvider extends ServiceProvider
         $this->app->make(Router::class)->aliasMiddleware('tantra.admin', EnsureTantraAdmin::class);
         $this->app->make(Router::class)->aliasMiddleware('tantra.runner', EnsureRunnerToken::class);
         $this->app->make(Router::class)->aliasMiddleware('tantra.gateway', AuthenticateTantraGateway::class);
-        $this->app->make(Router::class)->aliasMiddleware('tantra.import-signed', \App\Tantra\Http\Middleware\EnsureSignedImport::class);
+        $this->app->make(Router::class)->aliasMiddleware('tantra.import-signed', EnsureSignedImport::class);
         // People land on Review, not the calendar, in Tantra workspaces (PRD 10.2).
         $kernel = $this->app->make(HttpKernel::class);
         if ($kernel instanceof FoundationHttpKernel) {
@@ -189,6 +192,15 @@ class TantraServiceProvider extends ServiceProvider
             // A composer post has no engine thread: write one when it is scheduled (PRD M3).
             if ($event->post->status === PostStatus::Scheduled && Boost::enabled()) {
                 MakeComposerThread::dispatch($event->post->id);
+            }
+            // 17 Dec 2026: Review follows what really happened to the post (published, failed, back on the schedule).
+            if (in_array($event->post->status, [PostStatus::Published, PostStatus::Failed, PostStatus::Scheduled], true)) {
+                rescue(function () use ($event): void {
+                    $item = PublishTruth::itemFor($event->post);
+                    if ($item !== null) {
+                        PublishTruth::sync($item);
+                    }
+                });
             }
         });
 
@@ -268,6 +280,7 @@ class TantraServiceProvider extends ServiceProvider
         // Manual tasks (X, personal polls): time them, mark due, expire (PRD 12).
         $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
             $schedule->command('tantra:manual-tasks')->everyFiveMinutes()->withoutOverlapping();
+            $schedule->command('tantra:review-truth --missed')->everyFiveMinutes()->withoutOverlapping();
             $schedule->command('tantra:giveaway-replies')->everyTwoMinutes()->withoutOverlapping();
             // 09:11 in Kolkata: reconnect reminders for LinkedIn channels.
             $schedule->command('tantra:reconnect-reminders')->dailyAt('03:41');
@@ -297,7 +310,7 @@ class TantraServiceProvider extends ServiceProvider
         });
 
         if ($this->app->runningInConsole()) {
-            $this->commands([AiConnectorCommand::class, CheckConnectorsCommand::class, CollectMetricsCommand::class, CreateOwnerCommand::class, DailyDigestCommand::class, BillingTickCommand::class, MapProfileCommand::class, InviteTeammateCommand::class, ZernioConnectCommand::class, ManualTasksCommand::class, TeamAccountsCommand::class, TeamAccountCommand::class, ClerkUnlinkCommand::class, MembersOpenAccessCommand::class, LinkedInSyncCommand::class, ChannelProfilesCommand::class, AgentJobsCommand::class, RepurposeCadenceCommand::class, GiveawayRepliesCommand::class, EngagementBackfillCommand::class, HealthCommand::class, HeartbeatCommand::class, ReconnectRemindersCommand::class, SyncChannelsCommand::class, RoadmapKeyCommand::class, TrackLinksCommand::class, RemakeLinksCommand::class, ReportAiUsageCommand::class, GatewayKeyUsageCommand::class, RoutesJsonCommand::class, BoostConsentBackfillCommand::class]);
+            $this->commands([AiConnectorCommand::class, CheckConnectorsCommand::class, CollectMetricsCommand::class, CreateOwnerCommand::class, DailyDigestCommand::class, BillingTickCommand::class, MapProfileCommand::class, InviteTeammateCommand::class, ZernioConnectCommand::class, ManualTasksCommand::class, TeamAccountsCommand::class, TeamAccountCommand::class, ClerkUnlinkCommand::class, MembersOpenAccessCommand::class, LinkedInSyncCommand::class, ChannelProfilesCommand::class, AgentJobsCommand::class, RepurposeCadenceCommand::class, GiveawayRepliesCommand::class, EngagementBackfillCommand::class, HealthCommand::class, HeartbeatCommand::class, ReconnectRemindersCommand::class, SyncChannelsCommand::class, RoadmapKeyCommand::class, TrackLinksCommand::class, RemakeLinksCommand::class, ReportAiUsageCommand::class, GatewayKeyUsageCommand::class, RoutesJsonCommand::class, BoostConsentBackfillCommand::class, ReviewPublishTruthCommand::class]);
         }
 
         if ($this->app->environment('production') && config('tantra.lean_workers.enabled')) {

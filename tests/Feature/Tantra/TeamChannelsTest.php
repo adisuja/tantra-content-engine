@@ -182,3 +182,36 @@ it('lets a duplicated post publish again instead of reusing the old LinkedIn pos
 
     expect(Arr::except($meta, PostPlatformMetaRules::SYSTEM_KEYS))->toBe(['thread_replies' => [['text' => 'hi']]]);
 });
+
+it('moves a teammate whose Unipile account is gone to their one live account with the same name, and never touches a working id', function () {
+    MemberProfile::query()->whereKey($this->ben->id)->update(['unipile_account_id' => 'acc_ben_dead']);
+    Http::fake([
+        'unipile.test/v2/accounts*' => Http::response(['data' => [
+            ['id' => 'acc_adi', 'name' => 'Adithya Murali', 'type' => 'LINKEDIN', 'status' => 'running'],
+            ['id' => 'acc_ben_live', 'name' => 'Ben Basil Tomy', 'type' => 'LINKEDIN', 'status' => 'running'],
+        ]]),
+        'api.tantra.test/api/v1/channels/accounts' => Http::response([]),
+    ]);
+
+    $this->artisan('tantra:sync-channels')->assertSuccessful();
+
+    expect(MemberProfile::query()->find($this->ben->id)->unipile_account_id)->toBe('acc_ben_live')
+        ->and(MemberProfile::query()->find($this->ben->id)->unipile_match_method)->toBe('repaired_live_session')
+        ->and(MemberProfile::query()->find($this->adi->id)->unipile_account_id)->toBe('acc_adi');
+});
+
+it('leaves a gone teammate alone when two live accounts carry their name', function () {
+    MemberProfile::query()->whereKey($this->ben->id)->update(['unipile_account_id' => 'acc_ben_dead']);
+    Http::fake([
+        'unipile.test/v2/accounts*' => Http::response(['data' => [
+            ['id' => 'acc_adi', 'name' => 'Adithya Murali', 'type' => 'LINKEDIN', 'status' => 'running'],
+            ['id' => 'acc_ben_1', 'name' => 'Ben Basil Tomy', 'type' => 'LINKEDIN', 'status' => 'running'],
+            ['id' => 'acc_ben_2', 'name' => 'Ben Basil Tomy', 'type' => 'LINKEDIN', 'status' => 'running'],
+        ]]),
+        'api.tantra.test/api/v1/channels/accounts' => Http::response([]),
+    ]);
+
+    $this->artisan('tantra:sync-channels')->assertSuccessful();
+
+    expect(MemberProfile::query()->find($this->ben->id)->unipile_account_id)->toBe('acc_ben_dead');
+});

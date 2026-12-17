@@ -47,7 +47,7 @@ final class TeamChannels
 
     /**
      * @param  list<string>  $people  names to place even with no Engine user or Tantra API key (Adi's explicit list)
-     * @return array{created: int, updated: int, skipped: int, unplaced: list<string>, tantra_api: int, workspaces_created: list<string>, errors: list<string>}
+     * @return array{created: int, updated: int, skipped: int, unplaced: list<string>, tantra_api: int, workspaces_created: list<string>, errors: list<string>, members_repaired?: list<string>}
      */
     public static function sync(UnipileClient $unipile, bool $createWorkspaces = false, array $people = []): array
     {
@@ -149,7 +149,44 @@ final class TeamChannels
             ->where('status', '!=', Status::Disconnected)->get()
             ->each(fn (SocialAccount $c) => $c->forceFill(['status' => Status::Disconnected, 'disconnected_at' => now()])->save());
 
+        $out['members_repaired'] = self::repairMembers($accounts, $nameCounts);
+
         return $out;
+    }
+
+    /**
+     * 17 Dec 2026: a teammate whose stored Unipile account is gone from a complete list (Nelbin's team comments hit
+     * "Account with given id ... not found") moves to their one live, connected Unipile LinkedIn with the same name.
+     * A working id is never changed; a name on more than one account, or an account another teammate holds, is left.
+     *
+     * @param  Collection<int, array<string, mixed>>  $accounts  the complete list
+     * @param  Collection<string, int>  $nameCounts
+     * @return list<string>
+     */
+    public static function repairMembers(Collection $accounts, Collection $nameCounts): array
+    {
+        $live = $accounts->pluck('id')->all();
+        $held = MemberProfile::query()->whereNotNull('unipile_account_id')->pluck('unipile_account_id')->all();
+        $repaired = [];
+
+        MemberProfile::query()->whereNotNull('unipile_account_id')->whereNotIn('unipile_account_id', $live)->with('user')->get()
+            ->each(function (MemberProfile $profile) use ($accounts, $nameCounts, $held, &$repaired): void {
+                $names = collect([$profile->user?->name, $profile->unipile_name, $profile->linkedin_name])->map(fn ($n): string => self::norm((string) $n))->filter()->unique();
+                $match = $accounts->filter(fn (array $a): bool => $names->contains(self::norm($a['name'] ?? ''))
+                    && $nameCounts->get(self::norm($a['name'] ?? ''), 0) === 1
+                    && UnipileClient::statusOf($a) === 'connected'
+                    && ! in_array($a['id'], $held, true));
+                if ($match->count() !== 1) {
+                    return;
+                }
+                $old = $profile->unipile_account_id;
+                $new = (string) $match->first()['id'];
+                $profile->forceFill(['unipile_account_id' => $new, 'unipile_match_method' => 'repaired_live_session'])->save();
+                Log::info('tantra: teammate moved to their live Unipile account', ['user' => $profile->user_id, 'from' => $old, 'to' => $new]);
+                $repaired[] = "{$profile->user?->name}: {$old} -> {$new}";
+            });
+
+        return $repaired;
     }
 
     /** The Engine user matched to this Unipile account on the Team page, and their own workspace. */
