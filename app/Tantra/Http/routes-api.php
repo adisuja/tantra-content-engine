@@ -174,6 +174,7 @@ Route::middleware(['api', 'tantra.crm-key', 'throttle:tantra-engagement-channels
         Route::post('/posts/update', [CrmPostActionsController::class, 'update'])->name('posts.update');
         Route::post('/posts/approval', [CrmPostActionsController::class, 'approval'])->name('posts.approval');
         Route::post('/publish/channels', [CrmPublishController::class, 'channels'])->name('publish.channels');
+        Route::post('/publish/linkedin-routes', [CrmPublishController::class, 'linkedinRoutes'])->name('publish.linkedin-routes');
         Route::post('/publish', [CrmPublishController::class, 'publish'])->name('publish');
         Route::post('/publish/delete', [CrmPublishController::class, 'delete'])->name('publish.delete');
         Route::post('/publish/connect', [CrmPublishController::class, 'connect'])->name('publish.connect');

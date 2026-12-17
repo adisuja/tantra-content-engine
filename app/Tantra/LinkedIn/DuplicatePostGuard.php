@@ -137,7 +137,12 @@ class DuplicatePostGuard
             : SocialAccount::query()
                 ->where('platform_user_id', $identity)
                 ->whereIn('platform', self::LINKEDIN_PLATFORMS)
-                ->pluck('id')->push($account->id)->unique()->values()->all();
+                ->pluck('id')->push($account->id)
+                // Part D2: a channel that took over a person's LinkedIn (SendingAccountRoute) also checks what the old one published.
+                ->push(...array_filter([data_get($account->meta, 'replaces'), data_get($account->meta, 'replaced_by')]))
+                ->merge(SocialAccount::query()->whereIn('platform', self::LINKEDIN_PLATFORMS)
+                    ->where(fn ($q) => $q->where('meta->replaced_by', $account->id)->orWhere('meta->replaces', $account->id))->pluck('id'))
+                ->unique()->values()->all();
 
         $match = Post::query()
             ->whereIn('social_account_id', $accountIds)

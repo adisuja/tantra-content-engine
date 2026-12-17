@@ -21,6 +21,7 @@ use App\Tantra\Crm\CrmContent;
 use App\Tantra\Crm\CrmDeleteRefused;
 use App\Tantra\Crm\CrmNetworkDelete;
 use App\Tantra\Crm\CrmPostPresenter;
+use App\Tantra\LinkedIn\SendingAccountRoute;
 use App\Tantra\Repurpose\Reposts;
 use App\Tantra\Zernio\ZernioAccounts;
 use App\Tantra\Zernio\ZernioClient;
@@ -52,7 +53,9 @@ class CrmPublishController extends Controller
     {
         $data = $request->validate(['workspace' => ['required', 'string', 'max:100']]);
         $ids = CrmContent::workspaceIds($data['workspace']);
-        $rows = $ids === [] ? collect() : SocialAccount::query()->whereIn('workspace_id', $ids)->with('workspace')->orderBy('workspace_id')->orderBy('display_name')->get();
+        $rows = $ids === [] ? collect() : SocialAccount::query()->whereIn('workspace_id', $ids)->with('workspace')->orderBy('workspace_id')->orderBy('display_name')->get()
+            // Part D2: a LinkedIn channel that moved to the person's Sending account (or a set aside one) is kept, not listed.
+            ->reject(fn (SocialAccount $c): bool => SendingAccountRoute::replaced($c));
 
         return response()->json(['data' => $rows->map(fn (SocialAccount $c): array => [
             'id' => $c->id,
@@ -72,7 +75,31 @@ class CrmPublishController extends Controller
             'via' => ZernioAccounts::managed($c) ? ZernioAccounts::VIA : null,
             'zernio_account_id' => ZernioAccounts::managed($c) ? ZernioAccounts::accountId($c) : null,
             'connected_at' => $c->created_at?->toIso8601String(),
+            // Part D1: the Unipile account behind a Unipile LinkedIn channel, so the Tantra app matches it to the Sending account by id.
+            'unipile_account_id' => $c->platform === Platform::UnipileLinkedIn ? $c->platform_user_id : null,
         ])->values()])->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * Part D2 (16 Dec 2026): move a person's LinkedIn profile channel onto their Sending account's Unipile session, or back
+     * (unipile_account_id null). dry_run (the default) only says what would change. SendingAccountRoute holds the rules.
+     */
+    public function linkedinRoutes(Request $request, SendingAccountRoute $route): JsonResponse
+    {
+        $data = $request->validate([
+            'workspace' => ['required', 'string', 'max:100'],
+            'dry_run' => ['sometimes', 'boolean'],
+            'routes' => ['required', 'array', 'min:1', 'max:50'],
+            'routes.*.channel' => ['required', 'uuid'],
+            'routes.*.unipile_account_id' => ['present', 'nullable', 'string', 'max:100'],
+        ]);
+        $ids = CrmContent::workspaceIds($data['workspace']);
+        if ($ids === []) {
+            return $this->refuse(404, 'unknown_channel');
+        }
+
+        return response()->json(['data' => $route->run($ids, $data['routes'], ! ($data['dry_run'] ?? true)), 'dry_run' => $data['dry_run'] ?? true])
+            ->header('Cache-Control', 'no-store, private');
     }
 
     public function publish(Request $request): JsonResponse
@@ -92,6 +119,11 @@ class CrmPublishController extends Controller
         }
 
         $ids = CrmContent::workspaceIds($data['workspace']);
+        // Part D2: a channel that moved to the person's Sending account posts through its replacement.
+        $data['channels'] = $ids === [] ? $data['channels'] : array_values(array_unique(array_map(
+            fn (string $id): string => (string) (\App\Tantra\Review\Actions\ImportBatch::current(SocialAccount::query()->whereIn('workspace_id', $ids)->find($id))?->id ?? $id),
+            $data['channels'],
+        )));
         $accounts = $ids === [] ? collect() : SocialAccount::query()->whereIn('workspace_id', $ids)->whereIn('id', $data['channels'])->with('workspace')->get();
         if ($accounts->count() !== count($data['channels'])) {
             return $this->refuse(404, 'unknown_channel');

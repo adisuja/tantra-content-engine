@@ -88,9 +88,11 @@ final class TeamChannels
             $tantraIds = $tantra->filter(fn (array $t): bool => self::norm($t['displayName'] ?? '') === self::norm($name) && strtoupper((string) ($t['channel'] ?? '')) === self::type($a))
                 ->pluck('id')->filter()->values()->all();
 
-            $channel = SocialAccount::query()->where('platform', $platform)->where('platform_user_id', $a['id'])->first();
-            if ($channel !== null) {
-                self::refresh($channel, $a, $status, $tantraIds);
+            // Part D2: one Unipile account can back a channel in more than one workspace (a person's Sending account
+            // that took over their Content LinkedIn): every one of them is kept current.
+            $existing = SocialAccount::query()->where('platform', $platform)->where('platform_user_id', $a['id'])->get();
+            if ($existing->isNotEmpty()) {
+                $existing->each(fn (SocialAccount $c) => self::refresh($c, $a, $status, $tantraIds));
                 $out['updated']++;
 
                 continue;
@@ -249,6 +251,8 @@ final class TeamChannels
     private static function refresh(SocialAccount $channel, array $a, Status $status, array $tantraIds): void
     {
         $profile = MemberProfile::query()->where('unipile_account_id', $a['id'])->first();
+        // Part D2: read meta fresh, so a route applied or rolled back a moment ago (standby, replaces) is never written over.
+        $channel->refresh();
         $meta = (array) ($channel->meta ?? []);
         $fill = [
             'display_name' => $profile?->linkedin_name ?: (trim((string) ($a['name'] ?? '')) ?: $channel->display_name),
