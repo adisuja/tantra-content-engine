@@ -272,3 +272,15 @@ it('runs release with the missed sweep every five minutes', function () {
     $event = collect(app(Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, 'tantra:review-truth'));
     expect((string) $event->command)->toContain('--release')->toContain('--missed');
 });
+
+it('never releases a post changed after its item was approved (a composer edit waiting for the owner)', function () {
+    $item = truthItem($this, 'B3', 'adi', '2026-11-20');
+    ReviewActions::approve($this->owner, $item);
+    $this->travel(30)->minutes();
+    truthPost($item)->forceFill(['status' => PostStatus::PendingApproval, 'content' => 'Edited after approval'])->save();
+    $this->travelTo(CarbonImmutable::parse('2026-11-13 12:00:00', 'UTC'));
+
+    $this->artisan('tantra:review-truth --release')->assertSuccessful();
+
+    expect(truthPost($item)->status)->toBe(PostStatus::PendingApproval);
+});

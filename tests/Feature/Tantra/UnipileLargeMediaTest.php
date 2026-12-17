@@ -79,3 +79,14 @@ it('keeps small media as the JSON body with base64 files, as before', function (
         && $r['text'] === 'A GIF post'
         && $r['attachments'][0] === ['content' => base64_encode('GIF89a'), 'content_type' => 'image/gif', 'filename' => 'a.gif']);
 });
+
+it('keeps an empty text for a media only post, as Unipile requires, in JSON and multipart', function () {
+    app(UnipileClient::class)->createPost('acc_nelbin', [
+        'text' => '',
+        'attachments' => [['bytes' => 'GIF89a', 'size' => 6, 'content_type' => 'image/gif', 'filename' => 'a.gif']],
+    ]);
+    Http::assertSent(fn (Request $r): bool => ! $r->isMultipart() && array_key_exists('text', $r->data()) && $r['text'] === '');
+
+    expect(UnipileClient::formFields(['text' => '', 'account_id' => 'acc']))->toHaveKey('text')
+        ->and(UnipileClient::formFields(['text' => '', 'account_id' => 'acc'])['text'])->toBe('');
+});

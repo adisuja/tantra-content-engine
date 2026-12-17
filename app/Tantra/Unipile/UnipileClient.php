@@ -281,7 +281,8 @@ class UnipileClient
             $payload['specifics']['linkedin']['document_title'] = mb_substr(trim($title), 0, 58);
         }
 
-        return array_filter($payload, fn ($v): bool => $v !== null && $v !== '' && $v !== []);
+        // text is required by Unipile even for a media only post (an empty string then), so it is never dropped.
+        return array_filter($payload, fn ($v, $k): bool => $k === 'text' || ($v !== null && $v !== '' && $v !== []), ARRAY_FILTER_USE_BOTH);
     }
 
     /**
@@ -296,7 +297,7 @@ class UnipileClient
         $out = [];
         foreach ($fields as $key => $value) {
             $name = $prefix === '' ? (string) $key : "{$prefix}[{$key}]";
-            if ($value === null || $value === '') {
+            if ($value === null || ($value === '' && $name !== 'text')) {
                 continue;
             }
             if (is_array($value)) {

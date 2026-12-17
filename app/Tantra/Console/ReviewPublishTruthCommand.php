@@ -39,6 +39,11 @@ class ReviewPublishTruthCommand extends Command
                     if ($post->status !== PostStatus::PendingApproval || $post->scheduled_at === null || ! $post->scheduled_at->gt(now()->addMinutes(ReviewActions::UNAPPROVE_CUTOFF_MINUTES))) {
                         continue;
                     }
+                    // Only a post parked by the approval itself is released. A post changed after the item was approved (a teammate's
+                    // composer edit parks it for the owner's approval) keeps waiting: releasing it would publish unapproved text.
+                    if ($item->approved_at === null || $post->updated_at === null || $post->updated_at->gt($item->approved_at->copy()->addMinute())) {
+                        continue;
+                    }
                     $this->line(($dry ? 'would release ' : 'released ').$post->id.' at '.$post->scheduled_at->toIso8601String());
                     $released++;
                     if (! $dry) {
