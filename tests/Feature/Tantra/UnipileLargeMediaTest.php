@@ -69,6 +69,17 @@ it('puts the document title under specifics.linkedin in the JSON body too', func
         && ! isset($r['document_title']));
 });
 
+it('sends a carousel under 3 MB as multipart too (18 Dec failure at about 2.5 MB)', function () {
+    $pdf = str_repeat('P', 2_500_000);
+    app(UnipileClient::class)->createPost('acc_nelbin', [
+        'text' => 'Run a webinar funnel first',
+        'document_title' => 'Run a webinar funnel first',
+        'attachments' => [['bytes' => $pdf, 'size' => strlen($pdf), 'content_type' => 'application/pdf', 'filename' => 'carousel.pdf']],
+    ]);
+
+    Http::assertSent(fn (Request $r): bool => $r->isMultipart() && collect($r->data())->keyBy('name')->has('attachments[0]'));
+});
+
 it('keeps small media as the JSON body with base64 files, as before', function () {
     app(UnipileClient::class)->createPost('acc_nelbin', [
         'text' => 'A GIF post',
