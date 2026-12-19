@@ -228,8 +228,13 @@ class UnipileClient
      *
      * @throws ConnectionException
      */
-    /** Media above this many raw bytes goes as multipart (base64 adds a third; Unipile caps JSON bodies). */
-    public const int JSON_MEDIA_MAX_BYTES = 3_000_000;
+    /**
+     * Media above this many raw bytes goes as multipart (base64 adds a third; Unipile caps JSON bodies).
+     * 19 Dec 2026: 3 MB was too high: Adithya's carousel under 3 MB still failed on 18 Dec with "The body of the request
+     * exceeded the allowed size limit". Multipart is Unipile's documented shape for files, so everything but small media
+     * (a GIF, a small picture) goes that way.
+     */
+    public const int JSON_MEDIA_MAX_BYTES = 500_000;
 
     public function createPost(string $accountId, array $payload): Response
     {
